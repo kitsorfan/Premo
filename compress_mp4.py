@@ -1,7 +1,8 @@
 ﻿#!/usr/bin/env python3
 """Compress video file(s) to smaller MP4s while keeping visually near-identical quality.
 
-Supports common input containers (.mp4, .avi, .mkv, .mov, ...); output is always MP4/HEVC.
+Supports common input containers (.mp4, .avi, .mkv, .mov, ...); output is HEVC (H.265), or AV1 with
+--codec av1, in an MKV or MP4 container.
 
 Requirements:
 - ffmpeg (or python package imageio-ffmpeg)
@@ -26,6 +27,14 @@ SUPPORTED_EXTENSIONS = {".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv",
 # into an MP4 container. For everything else we re-encode audio and drop subtitles.
 MP4_COMPATIBLE_EXTENSIONS = {".mp4", ".m4v", ".mov"}
 
+NVENC_ENCODERS = {"hevc": "hevc_nvenc", "av1": "av1_nvenc"}
+
+# Default NVENC quality targets with the "uhq" tune. On a 1080p phone video both scored about
+# VMAF 93.5 against the original, which is generally hard to tell apart in normal viewing.
+DEFAULT_NVENC_CQ = {"hevc": 30, "av1": 37}
+# The faster "hq" tune needs a value about this much lower to reach the same quality.
+HQ_TUNE_CQ_OFFSET = -4
+
 
 def run_command(cmd: list[str]) -> None:
     try:
@@ -40,6 +49,13 @@ def run_command_capture(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def resolve_ffmpeg_binary() -> str:
+    # The packaged app (see build_exe.py) carries its own ffmpeg next to the bundled code.
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if bundle_dir:
+        bundled = Path(bundle_dir) / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
+        if bundled.is_file():
+            return str(bundled)
+
     ffmpeg_in_path = shutil.which("ffmpeg")
     if ffmpeg_in_path:
         return ffmpeg_in_path
@@ -64,22 +80,26 @@ def encoder_available(ffmpeg_bin: str, encoder_name: str) -> bool:
     return encoder_name in probe.stdout
 
 
-def choose_video_encoder(ffmpeg_bin: str, gpu_mode: str) -> str:
+def choose_video_encoder(ffmpeg_bin: str, gpu_mode: str, codec: str = "hevc") -> str:
+    nvenc = NVENC_ENCODERS[codec]
+    if codec == "av1" and gpu_mode == "off":
+        # This ffmpeg's only CPU AV1 encoder (libaom) is far too slow to be practical.
+        print("Error: --codec av1 needs an NVIDIA GPU that encodes AV1 (RTX 40 series or newer); "
+              "use --gpu auto or --gpu nvenc.", file=sys.stderr)
+        raise SystemExit(2)
+
     if gpu_mode == "off":
         return "libx265"
 
-    if gpu_mode == "nvenc":
-        if not encoder_available(ffmpeg_bin, "hevc_nvenc"):
-            print(
-                "Error: requested --gpu nvenc but ffmpeg does not provide 'hevc_nvenc'.",
-                file=sys.stderr,
-            )
+    if gpu_mode == "nvenc" or codec == "av1":
+        if not encoder_available(ffmpeg_bin, nvenc):
+            print(f"Error: ffmpeg does not provide '{nvenc}'.", file=sys.stderr)
             raise SystemExit(2)
-        return "hevc_nvenc"
+        return nvenc
 
     # auto
-    if encoder_available(ffmpeg_bin, "hevc_nvenc"):
-        return "hevc_nvenc"
+    if encoder_available(ffmpeg_bin, nvenc):
+        return nvenc
     return "libx265"
 
 
@@ -95,10 +115,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--crf",
         type=int,
-        default=20,
+        default=25,
         help=(
             "Quality target for libx265. Lower = larger/better quality, higher = smaller/lower quality. "
-            "Recommended 18-22 (default: 20)."
+            "Recommended 22-28 (default: 25)."
         ),
     )
     parser.add_argument(
@@ -152,16 +172,43 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--codec",
+        choices=["hevc", "av1"],
+        default="hevc",
+        help=(
+            "Video codec. 'av1' makes files 15-20%% smaller than 'hevc' at the same quality, "
+            "but needs an NVIDIA RTX 40 GPU to encode and a newer device to play. Default: hevc."
+        ),
+    )
+    parser.add_argument(
         "--nvenc-cq",
         type=int,
-        default=23,
-        help="NVENC quality value (lower=better/larger, higher=smaller/lower). Default: 23.",
+        default=None,
+        help=(
+            "NVENC quality value (lower=better/larger, higher=smaller/lower). "
+            f"Default: {DEFAULT_NVENC_CQ['hevc']} for hevc, {DEFAULT_NVENC_CQ['av1']} for av1, "
+            f"{-HQ_TUNE_CQ_OFFSET} less with --nvenc-tune hq."
+        ),
     )
     parser.add_argument(
         "--nvenc-preset",
         choices=["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
         default="p5",
         help="NVENC speed/compression preset (p1 fastest, p7 best compression). Default: p5.",
+    )
+    parser.add_argument(
+        "--nvenc-tune",
+        choices=["hq", "uhq"],
+        default="uhq",
+        help=(
+            "NVENC tuning. 'uhq' (default) makes files about 25%% smaller at the same quality, "
+            "but encodes about 2.5x slower than 'hq'."
+        ),
+    )
+    parser.add_argument(
+        "--nvenc-multipass",
+        action="store_true",
+        help="Two-pass NVENC encoding. With --nvenc-preset p7, about 4%% smaller HEVC files, but slower.",
     )
     parser.add_argument(
         "--container",
@@ -185,8 +232,11 @@ def validate_ranges(args: argparse.Namespace) -> None:
         print("Error: --crf must be between 0 and 51.", file=sys.stderr)
         raise SystemExit(2)
 
-    if not (0 <= args.nvenc_cq <= 51):
-        print("Error: --nvenc-cq must be between 0 and 51.", file=sys.stderr)
+    if args.nvenc_cq is None:
+        args.nvenc_cq = DEFAULT_NVENC_CQ[args.codec] + (HQ_TUNE_CQ_OFFSET if args.nvenc_tune == "hq" else 0)
+    highest = 63 if args.codec == "av1" else 51
+    if not (0 <= args.nvenc_cq <= highest):
+        print(f"Error: --nvenc-cq must be between 0 and {highest}.", file=sys.stderr)
         raise SystemExit(2)
 
 
@@ -254,11 +304,29 @@ def build_ffmpeg_cmd(
     audio_bitrate: str,
     keep_surround: bool,
     container: str,
+    progress: bool = False,
+    nvenc_tune: str = "uhq",
+    nvenc_multipass: bool = False,
 ) -> list[str]:
+    """Build the ffmpeg command line.
+
+    video_encoder is libx265, hevc_nvenc or av1_nvenc.
+    With progress=True, ffmpeg writes key=value progress blocks to stdout and only
+    warnings and errors to stderr, for callers that show their own progress (the GUI).
+    """
+    nvenc = video_encoder in NVENC_ENCODERS.values()
     cmd: list[str] = [
         ffmpeg_bin,
         "-hide_banner",
-        "-y" if overwrite else "-n",
+    ]
+    if progress:
+        cmd.extend(["-loglevel", "warning", "-nostats", "-progress", "pipe:1"])
+    cmd.append("-y" if overwrite else "-n")
+    if nvenc:
+        # Decode on the GPU as well: about 2.5x faster end to end than CPU decoding.
+        # For formats the GPU cannot decode, ffmpeg falls back to the CPU by itself.
+        cmd.extend(["-hwaccel", "cuda"])
+    cmd += [
         "-i",
         str(input_path),
         "-map",
@@ -280,7 +348,9 @@ def build_ffmpeg_cmd(
         mp4_compatible = input_path.suffix.lower() in MP4_COMPATIBLE_EXTENSIONS
         if mp4_compatible:
             cmd.extend(["-map", "0:s?"])
-        cmd.extend(["-c:v", video_encoder, "-tag:v", "hvc1"])
+        cmd.extend(["-c:v", video_encoder])
+        if video_encoder != "av1_nvenc":
+            cmd.extend(["-tag:v", "hvc1"])  # lets Apple devices play the HEVC
         if mp4_compatible:
             cmd.extend(["-c:a", "copy", "-c:s", "copy"])
         else:
@@ -299,14 +369,23 @@ def build_ffmpeg_cmd(
             [
                 "-preset",
                 nvenc_preset,
+                "-tune",
+                nvenc_tune,
                 "-rc:v",
                 "vbr",
                 "-cq:v",
                 str(nvenc_cq),
                 "-b:v",
                 "0",
+                # 10-bit: slightly smaller at the same quality, and no banding in skies and gradients.
+                "-pix_fmt",
+                "p010le",
             ]
         )
+        if video_encoder == "hevc_nvenc":
+            cmd.extend(["-profile:v", "main10"])
+        if nvenc_multipass:
+            cmd.extend(["-multipass", "fullres"])
 
     cmd.append(str(output_path))
     return cmd
@@ -336,7 +415,7 @@ def main() -> None:
     validate_ranges(args)
     input_files = collect_input_files(args.input, args.recursive)
     output_files = resolve_output_paths(args, input_files)
-    video_encoder = choose_video_encoder(ffmpeg_bin, args.gpu)
+    video_encoder = choose_video_encoder(ffmpeg_bin, args.gpu, args.codec)
     total = len(input_files)
 
     print("Starting compression...")
@@ -367,6 +446,8 @@ def main() -> None:
             audio_bitrate=args.audio_bitrate,
             keep_surround=args.keep_surround,
             container=args.container,
+            nvenc_tune=args.nvenc_tune,
+            nvenc_multipass=args.nvenc_multipass,
         )
         run_command(ffmpeg_cmd)
         print_size_report(input_path, output_path)
