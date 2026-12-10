@@ -1,11 +1,13 @@
 ﻿#!/usr/bin/env python3
-"""Compress MP4 file(s) to smaller MP4s while keeping visually near-identical quality.
+"""Compress video file(s) to smaller MP4s while keeping visually near-identical quality.
+
+Supports common input containers (.mp4, .avi, .mkv, .mov, ...); output is always MP4/HEVC.
 
 Requirements:
 - ffmpeg (or python package imageio-ffmpeg)
 
 Examples:
-    python compress_mp4.py input.mp4 -o output.mp4
+    python compress_mp4.py input.avi -o output.mp4
     python compress_mp4.py input_folder -o output_folder
 """
 
@@ -16,6 +18,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+# Input containers we accept. Output is always .mp4 regardless of input.
+SUPPORTED_EXTENSIONS = {".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".mpg", ".mpeg", ".ts"}
+
+# Source containers whose audio/subtitle streams can generally be copied straight
+# into an MP4 container. For everything else we re-encode audio and drop subtitles.
+MP4_COMPATIBLE_EXTENSIONS = {".mp4", ".m4v", ".mov"}
 
 
 def run_command(cmd: list[str]) -> None:
@@ -81,7 +90,7 @@ def parse_args() -> argparse.Namespace:
             "True zero-loss size reduction is not possible in all cases."
         )
     )
-    parser.add_argument("input", type=Path, help="Input .mp4 file or folder containing .mp4 files")
+    parser.add_argument("input", type=Path, help="Input video file or folder containing video files")
     parser.add_argument("-o", "--output", type=Path, help="Output .mp4 file path, or output folder in batch mode")
     parser.add_argument(
         "--crf",
@@ -117,7 +126,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--recursive",
         action="store_true",
-        help="When input is a folder, include .mp4 files from subfolders too.",
+        help="When input is a folder, include video files from subfolders too.",
+    )
+    parser.add_argument(
+        "--audio-bitrate",
+        default="192k",
+        help="AAC bitrate used when re-encoding audio from non-MP4 sources (default: 192k).",
+    )
+    parser.add_argument(
+        "--keep-surround",
+        action="store_true",
+        help=(
+            "When re-encoding audio from non-MP4 sources, keep the original channel layout "
+            "(e.g. 5.1). By default surround is downmixed to stereo AAC, which plays on far more "
+            "players/devices (5.1 AAC in MP4 is often silent)."
+        ),
     )
     parser.add_argument(
         "--gpu",
@@ -140,11 +163,21 @@ def parse_args() -> argparse.Namespace:
         default="p5",
         help="NVENC speed/compression preset (p1 fastest, p7 best compression). Default: p5.",
     )
+    parser.add_argument(
+        "--container",
+        choices=["mkv", "mp4"],
+        default="mkv",
+        help=(
+            "Output container. 'mkv' (default) keeps the original audio and subtitle tracks "
+            "losslessly. 'mp4' is more universally playable but re-encodes non-MP4 audio to "
+            "AAC and drops incompatible subtitles."
+        ),
+    )
     return parser.parse_args()
 
 
-def build_default_output(input_path: Path) -> Path:
-    return input_path.with_name(f"{input_path.stem}_smaller.mp4")
+def build_default_output(input_path: Path, container: str) -> Path:
+    return input_path.with_name(f"{input_path.stem}_smaller.{container}")
 
 
 def validate_ranges(args: argparse.Namespace) -> None:
@@ -159,18 +192,19 @@ def validate_ranges(args: argparse.Namespace) -> None:
 
 def collect_input_files(input_path: Path, recursive: bool) -> list[Path]:
     if input_path.is_file():
-        if input_path.suffix.lower() != ".mp4":
-            print("Error: input file must be an .mp4 file.", file=sys.stderr)
+        if input_path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+            supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+            print(f"Error: unsupported input format '{input_path.suffix}'. Supported: {supported}", file=sys.stderr)
             raise SystemExit(2)
         return [input_path]
 
     if input_path.is_dir():
-        if recursive:
-            files = sorted(p for p in input_path.rglob("*.mp4") if p.is_file())
-        else:
-            files = sorted(p for p in input_path.glob("*.mp4") if p.is_file())
+        globber = input_path.rglob if recursive else input_path.glob
+        files = sorted(
+            p for p in globber("*") if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
+        )
         if not files:
-            print(f"Error: no .mp4 files found in folder: {input_path}", file=sys.stderr)
+            print(f"Error: no supported video files found in folder: {input_path}", file=sys.stderr)
             raise SystemExit(2)
         return files
 
@@ -189,20 +223,21 @@ def resolve_output_paths(args: argparse.Namespace, inputs: list[Path]) -> list[P
             output_dir = args.input.with_name(f"{args.input.name}_output")
         output_dir.mkdir(parents=True, exist_ok=True)
 
+        suffix = f".{args.container}"
         if args.recursive:
             result: list[Path] = []
             for src in inputs:
                 rel = src.relative_to(args.input)
-                out = output_dir / rel
+                out = (output_dir / rel).with_suffix(suffix)
                 out.parent.mkdir(parents=True, exist_ok=True)
                 result.append(out)
             return result
 
-        return [output_dir / src.name for src in inputs]
+        return [(output_dir / src.name).with_suffix(suffix) for src in inputs]
 
     # single input file
     src = inputs[0]
-    out = args.output if args.output else build_default_output(src)
+    out = args.output if args.output else build_default_output(src, args.container)
     return [out]
 
 
@@ -216,6 +251,9 @@ def build_ffmpeg_cmd(
     crf: int,
     nvenc_preset: str,
     nvenc_cq: int,
+    audio_bitrate: str,
+    keep_surround: bool,
+    container: str,
 ) -> list[str]:
     cmd: list[str] = [
         ffmpeg_bin,
@@ -224,16 +262,35 @@ def build_ffmpeg_cmd(
         "-i",
         str(input_path),
         "-map",
-        "0",
-        "-c:v",
-        video_encoder,
-        "-tag:v",
-        "hvc1",
-        "-c:a",
-        "copy",
-        "-c:s",
-        "copy",
+        "0:v",
+        "-map",
+        "0:a?",
     ]
+
+    if container == "mkv":
+        # MKV holds virtually any codec, so keep the original audio and subtitle
+        # tracks losslessly and only re-encode the video.
+        cmd.extend(["-map", "0:s?"])
+        cmd.extend(["-c:v", video_encoder])
+        cmd.extend(["-c:a", "copy", "-c:s", "copy"])
+    else:
+        # MP4 is pickier. Audio/subtitles from MP4-like sources copy straight through;
+        # other containers (AVI, MKV, ...) may carry codecs that don't fit an MP4, so
+        # re-encode audio to AAC and drop subtitle streams to keep the mux reliable.
+        mp4_compatible = input_path.suffix.lower() in MP4_COMPATIBLE_EXTENSIONS
+        if mp4_compatible:
+            cmd.extend(["-map", "0:s?"])
+        cmd.extend(["-c:v", video_encoder, "-tag:v", "hvc1"])
+        if mp4_compatible:
+            cmd.extend(["-c:a", "copy", "-c:s", "copy"])
+        else:
+            cmd.extend(["-c:a", "aac", "-b:a", audio_bitrate])
+            if not keep_surround:
+                # Downmix surround to stereo. 5.1 AAC in an MP4 container plays as
+                # silence on many players/devices; stereo AAC is universally supported.
+                cmd.extend(["-ac", "2"])
+
+    cmd.append("-dn")
 
     if video_encoder == "libx265":
         cmd.extend(["-preset", cpu_preset, "-crf", str(crf)])
@@ -307,6 +364,9 @@ def main() -> None:
             crf=args.crf,
             nvenc_preset=args.nvenc_preset,
             nvenc_cq=args.nvenc_cq,
+            audio_bitrate=args.audio_bitrate,
+            keep_surround=args.keep_surround,
+            container=args.container,
         )
         run_command(ffmpeg_cmd)
         print_size_report(input_path, output_path)
