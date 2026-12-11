@@ -118,11 +118,11 @@ CODECS = [
 ]
 ENCODER_LABELS = {"hevc_nvenc": "NVIDIA GPU · H.265", "av1_nvenc": "NVIDIA GPU · AV1", "libx265": "CPU · H.265"}
 
-# (label, value of compress_mp4.py's --gpu)
+# (label, value of compress_mp4.py's --gpu, tooltip)
 ENCODER_MODES = [
-    ("Automatic: GPU when available", "auto"),
-    ("NVIDIA GPU (NVENC)", "nvenc"),
-    ("CPU (x265)", "off"),
+    ("Automatic: GPU when available", "auto", "Uses the NVIDIA graphics card when there is one, and the CPU otherwise."),
+    ("NVIDIA GPU (NVENC)", "nvenc", "Always the NVIDIA graphics card: by far the fastest."),
+    ("CPU (x265)", "off", "Works on any PC, but is many times slower than the graphics card."),
 ]
 FORMATS = [
     ("MP4", "mp4"),
@@ -136,6 +136,13 @@ FORMAT_NOTES = {
     "mp4": "MP4 is best for phones and sharing.",
     "mkv": "MKV keeps every audio and subtitle track.",
 }
+SURROUND_TIPS = {
+    "mp4": "Only matters when turning AVI, MKV and similar files into MP4.\n"
+    "Off: surround audio is mixed down to stereo, which plays everywhere.",
+    "mkv": "MKV always keeps the original audio, surround included.",
+}
+ADD_FILES_TIP = "Pick one or more videos to compress."
+ADD_FOLDER_TIP = "Add every video in a folder and its subfolders."
 
 
 class Theme:
@@ -536,6 +543,13 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: 
 
 class QueueModel(QAbstractTableModel):
     COLUMNS = ("File", "Video", "Size", "Status", "Result")
+    COLUMN_TIPS = (
+        "The original video. Hover over a name to see where it is.",
+        "Length and resolution.",
+        "Size of the original.",
+        "Hover over a failed video to see what went wrong.",
+        "Size of the compressed copy, and how it compares with the original.",
+    )
     STATUS_COLUMN = 3
     RESULT_COLUMN = 4
 
@@ -552,6 +566,8 @@ class QueueModel(QAbstractTableModel):
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
             return self.COLUMNS[section]
+        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.ToolTipRole:
+            return self.COLUMN_TIPS[section]
         return None
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
@@ -594,6 +610,8 @@ class QueueModel(QAbstractTableModel):
         if column in (self.STATUS_COLUMN, self.RESULT_COLUMN):
             if item.error:
                 return item.error
+            if item.status is Status.DONE and item.output and item.output_size is not None and item.output_size > item.size:
+                return f"{item.output}\n\nThis copy is bigger than the original. Try a lower quality, or keep the original."
             if item.output:
                 return str(item.output)
         return None
@@ -707,14 +725,18 @@ class DropZone(QFrame):
         title = QLabel("Drop videos or folders here", objectName="dropTitle", alignment=Qt.AlignmentFlag.AlignCenter)
         subtitle = QLabel(
             "MP4, MOV, MKV, AVI, WebM, WMV and more.\n"
-            "Each video gets a smaller HEVC copy; your originals are never changed.",
+            "Each video gets a smaller copy; your originals are never changed.",
             objectName="hint",
             alignment=Qt.AlignmentFlag.AlignCenter,
         )
         buttons = QHBoxLayout()
         buttons.addStretch()
-        for text, slot in (("Add files…", on_add_files), ("Add folder…", on_add_folder)):
+        for text, tip, slot in (
+            ("Add files…", ADD_FILES_TIP, on_add_files),
+            ("Add folder…", ADD_FOLDER_TIP, on_add_folder),
+        ):
             button = QPushButton(text)
+            button.setToolTip(tip)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(slot)
             buttons.addWidget(button)
@@ -811,6 +833,10 @@ class MainWindow(QMainWindow):
         self.btn_add_folder = QPushButton("Add folder…")
         self.btn_remove = QPushButton("Remove")
         self.btn_clear = QPushButton("Clear completed")
+        self.btn_add_files.setToolTip(ADD_FILES_TIP)
+        self.btn_add_folder.setToolTip(ADD_FOLDER_TIP)
+        self.btn_remove.setToolTip("Take the selected videos out of the queue (Delete key). The files stay on disk.")
+        self.btn_clear.setToolTip("Take compressed and skipped videos out of the list. The files stay on disk.")
         self.btn_add_files.clicked.connect(self._choose_files)
         self.btn_add_folder.clicked.connect(self._choose_folder)
         self.btn_remove.clicked.connect(self._remove_selected)
@@ -856,6 +882,13 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.drop_zone)
         self.stack.addWidget(self.table)
         layout.addWidget(self.stack, 1)
+        self.table_hint = QLabel(
+            "Double-click a video to play it, or to find its compressed copy once it's done. "
+            "Right-click for more.",
+            objectName="hint",
+            wordWrap=True,
+        )
+        layout.addWidget(self.table_hint)
         return self.queue_card
 
     def _build_settings_card(self) -> QFrame:
@@ -887,9 +920,11 @@ class MainWindow(QMainWindow):
             layout.addLayout(row)
 
         field("Encoder")
+        tip_role = Qt.ItemDataRole.ToolTipRole
         self.encoder_combo = QComboBox()
-        for label, value in ENCODER_MODES:
+        for label, value, tip in ENCODER_MODES:
             self.encoder_combo.addItem(label, value)
+            self.encoder_combo.setItemData(self.encoder_combo.count() - 1, tip, tip_role)
         self.encoder_combo.currentIndexChanged.connect(self._update_encoder_hint)
         self.encoder_hint = QLabel(objectName="hint", wordWrap=True)
         layout.addWidget(self.encoder_combo)
@@ -912,8 +947,9 @@ class MainWindow(QMainWindow):
 
         field("Speed")
         self.speed_combo = QComboBox()
-        for label, *_ in SPEED_LEVELS:
+        for label, *_, hint in SPEED_LEVELS:
             self.speed_combo.addItem(label)
+            self.speed_combo.setItemData(self.speed_combo.count() - 1, hint, tip_role)
         self.speed_combo.currentIndexChanged.connect(self._update_speed_hint)
         self.speed_hint = QLabel(objectName="hint", wordWrap=True)
         layout.addWidget(self.speed_combo)
@@ -928,9 +964,11 @@ class MainWindow(QMainWindow):
         self.codec_combo = QComboBox()
         for label, value in CODECS:
             self.codec_combo.addItem(label, value)
+            self.codec_combo.setItemData(self.codec_combo.count() - 1, CODEC_NOTES[value], tip_role)
         self.format_combo = QComboBox()
         for label, value in FORMATS:
             self.format_combo.addItem(label, value)
+            self.format_combo.setItemData(self.format_combo.count() - 1, FORMAT_NOTES[value], tip_role)
         codec_format.addWidget(self.codec_combo, 1, 0)
         codec_format.addWidget(self.format_combo, 1, 1)
         codec_format.setColumnStretch(0, 3)
@@ -944,26 +982,31 @@ class MainWindow(QMainWindow):
 
         field("Save to")
         self.out_same = QRadioButton()
+        self.out_same.setToolTip("Each compressed copy goes in the same folder as its original.")
         self.out_custom = QRadioButton("This folder:")
+        self.out_custom.setToolTip("All compressed copies go in one folder of your choice.")
         self.out_edit = QLineEdit(placeholderText="Choose a folder…")
         self.out_edit.setAcceptDrops(False)  # dropped videos go to the queue instead
         self.out_browse = QPushButton("Browse…")
+        self.out_browse.setToolTip("Choose the folder to save the compressed videos in.")
         self.out_browse.clicked.connect(self._choose_output_dir)
         self.out_custom.toggled.connect(self._update_output_labels)
         folder_row = QHBoxLayout()
         folder_row.addWidget(self.out_edit, 1)
         folder_row.addWidget(self.out_browse)
+        self.output_hint = QLabel(objectName="hint", wordWrap=True)
         layout.addWidget(self.out_same)
         layout.addWidget(self.out_custom)
         layout.addLayout(folder_row)
+        layout.addWidget(self.output_hint)
 
         layout.addSpacing(10)
         self.chk_overwrite = QCheckBox("Replace outputs that already exist")
-        self.chk_surround = QCheckBox("Keep 5.1 surround sound")
-        self.chk_surround.setToolTip(
-            "Only matters when turning AVI, MKV and similar files into MP4.\n"
-            "Off: surround audio is mixed down to stereo, which plays everywhere."
+        self.chk_overwrite.setToolTip(
+            "Off: a video whose compressed copy already exists is skipped.\n"
+            "On: that copy is made again and replaced."
         )
+        self.chk_surround = QCheckBox("Keep 5.1 surround sound")
         layout.addWidget(self.chk_overwrite)
         layout.addWidget(self.chk_surround)
         layout.addStretch()
@@ -987,7 +1030,6 @@ class MainWindow(QMainWindow):
         self.btn_start = QPushButton("Start", objectName="primary")
         self.btn_start.setMinimumWidth(150)
         self.btn_start.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_start.setToolTip("Ctrl+Enter")
         self.btn_start.clicked.connect(self._toggle_start)
 
         grid.addWidget(self.status_title, 0, 0)
@@ -997,6 +1039,18 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.btn_start, 0, 2, 3, 1, Qt.AlignmentFlag.AlignVCenter)
         grid.setColumnStretch(0, 1)
         return bar
+
+    def _build_credit(self) -> QLabel:
+        credit = QLabel(
+            f"{APP_NAME} {APP_VERSION}&nbsp; · &nbsp;Made by {AUTHOR}&nbsp; · &nbsp;"
+            f'<a href="https://{AUTHOR_SITE}" style="color: {Theme.accent}; text-decoration: none;">{AUTHOR_SITE}</a>',
+            objectName="hint",
+            alignment=Qt.AlignmentFlag.AlignRight,
+        )
+        credit.setTextFormat(Qt.TextFormat.RichText)
+        credit.setOpenExternalLinks(True)
+        credit.setToolTip(f"Open {AUTHOR_SITE} in your browser")
+        return credit
 
     # ------------------------------------------------------------ settings
 
@@ -1040,18 +1094,6 @@ class MainWindow(QMainWindow):
         s.setValue("quality", self.quality_slider.value())
         s.setValue("speed", self.speed_combo.currentIndex())
         s.setValue("codec", self.codec_combo.currentData())
-    def _build_credit(self) -> QLabel:
-        credit = QLabel(
-            f"{APP_NAME} {APP_VERSION}&nbsp; · &nbsp;Made by {AUTHOR}&nbsp; · &nbsp;"
-            f'<a href="https://{AUTHOR_SITE}" style="color: {Theme.accent}; text-decoration: none;">{AUTHOR_SITE}</a>',
-            objectName="hint",
-            alignment=Qt.AlignmentFlag.AlignRight,
-        )
-        credit.setTextFormat(Qt.TextFormat.RichText)
-        credit.setOpenExternalLinks(True)
-        credit.setToolTip(f"Open {AUTHOR_SITE} in your browser")
-        return credit
-
         s.setValue("container", self.format_combo.currentData())
         s.setValue("output_dir", self.out_edit.text().strip())
         s.setValue("custom_output", self.out_custom.isChecked())
@@ -1081,6 +1123,13 @@ class MainWindow(QMainWindow):
         custom = self.out_custom.isChecked()
         self.out_edit.setEnabled(custom)
         self.out_browse.setEnabled(custom)
+        self.output_hint.setText(
+            "Videos from an added folder keep their subfolders in here."
+            if custom
+            else "Your original videos are kept as they are."
+        )
+        self.chk_surround.setEnabled(ext == "mp4")
+        self.chk_surround.setToolTip(SURROUND_TIPS[ext])
 
     def _update_encoder_hint(self) -> None:
         mode = self.encoder_combo.currentData()
@@ -1091,9 +1140,8 @@ class MainWindow(QMainWindow):
         elif not self.nvenc.hevc:
             text = "No NVIDIA GPU found, so the CPU will encode. This is much slower."
         else:
-            text = ""  # the normal case needs no explanation
+            text = "NVIDIA GPU found, so encoding will be fast."
         self.encoder_hint.setText(text)
-        self.encoder_hint.setVisible(bool(text))
         self._update_codec_hint()
 
     def _on_gpu_checked(self, support: NvencSupport) -> None:
@@ -1102,12 +1150,14 @@ class MainWindow(QMainWindow):
             nvenc_item = self.encoder_combo.model().item(1)
             nvenc_item.setEnabled(False)
             nvenc_item.setText("NVIDIA GPU (not available here)")
+            nvenc_item.setToolTip("No NVIDIA graphics card that can encode H.265 was found on this PC.")
             if self.encoder_combo.currentData() == "nvenc":
                 self.encoder_combo.setCurrentIndex(0)
         if not support.av1:
             av1_item = self.codec_combo.model().item(1)
             av1_item.setEnabled(False)
             av1_item.setText("AV1 (needs an RTX 40 GPU)")
+            av1_item.setToolTip("Encoding AV1 needs an NVIDIA RTX 40-series graphics card or newer.")
             if self.codec_combo.currentData() == "av1":
                 self.codec_combo.setCurrentIndex(0)
         self._update_encoder_hint()
@@ -1551,14 +1601,21 @@ class MainWindow(QMainWindow):
             if not self.stop_requested:
                 self.btn_start.setText("Stop")
                 self.btn_start.setEnabled(True)
+            self.btn_start.setToolTip("Stop compressing (Ctrl+Enter). The unfinished file is deleted.")
         else:
             self.btn_start.setText("Start")
             self.btn_start.setEnabled(bool(ready))
+            self.btn_start.setToolTip(
+                "Compress every waiting video (Ctrl+Enter)." if ready else "Add videos to the queue first."
+            )
 
         selected = self._selected_items() if count else []
         self.btn_remove.setEnabled(any(item is not self.current for item in selected))
         self.btn_clear.setEnabled(any(i.status in (Status.DONE, Status.SKIPPED) for i in items))
-        self.btn_open.setEnabled(self._output_folder() is not None)
+        output_folder = self._output_folder()
+        self.btn_open.setEnabled(output_folder is not None)
+        self.btn_open.setToolTip(f"Open {output_folder}" if output_folder else "")
+        self.table_hint.setVisible(bool(count))
 
         if not self.running and not self.showing_summary:
             if not count:
