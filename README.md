@@ -1,5 +1,7 @@
 # Video Compressor
 
+Made by Kitsos Orfanopoulos · [www.kitsorfan.com](https://www.kitsorfan.com)
+
 Makes video files smaller while keeping them looking almost the same as the original. It re-encodes video to H.265 (HEVC) or AV1 with FFmpeg, on an NVIDIA graphics card when there is one, or on the CPU otherwise.
 
 There are two ways to use it:

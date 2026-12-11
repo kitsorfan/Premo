@@ -96,6 +96,7 @@ def write_version_info(dest: Path, version: str) -> None:
                     OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'Kitsos Orfanopoulos'),
       StringStruct('FileDescription', 'Video Compressor'),
       StringStruct('FileVersion', '{version}'),
       StringStruct('InternalName', '{EXE_NAME}'),

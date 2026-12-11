@@ -85,6 +85,8 @@ from encode_job import EncodeJob, MediaInfo, NvencSupport, Progress, detect_nven
 APP_NAME = "Video Compressor"
 APP_VERSION = "1.0.0"
 APP_ID = "PythonFormatFactory.VideoCompressor"
+AUTHOR = "Kitsos Orfanopoulos"
+AUTHOR_SITE = "www.kitsorfan.com"
 AUDIO_BITRATE = "192k"
 
 # (label, libx265 CRF, HEVC NVENC CQ, AV1 NVENC CQ, hint). Lower numbers mean better quality and bigger
@@ -775,14 +777,18 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget(objectName="central")
         root = QVBoxLayout(central)
-        root.setContentsMargins(18, 16, 18, 16)
+        root.setContentsMargins(18, 16, 18, 10)
         root.setSpacing(14)
         body = QHBoxLayout()
         body.setSpacing(14)
         body.addWidget(self._build_queue_card(), 1)
         body.addWidget(self._build_settings_card())
         root.addLayout(body, 1)
-        root.addWidget(self._build_bottom_bar())
+        bottom = QVBoxLayout()
+        bottom.setSpacing(6)
+        bottom.addWidget(self._build_bottom_bar())
+        bottom.addWidget(self._build_credit())
+        root.addLayout(bottom)
         self.setCentralWidget(central)
 
         start_shortcut = QAction(self)
@@ -1034,6 +1040,18 @@ class MainWindow(QMainWindow):
         s.setValue("quality", self.quality_slider.value())
         s.setValue("speed", self.speed_combo.currentIndex())
         s.setValue("codec", self.codec_combo.currentData())
+    def _build_credit(self) -> QLabel:
+        credit = QLabel(
+            f"{APP_NAME} {APP_VERSION}&nbsp; · &nbsp;Made by {AUTHOR}&nbsp; · &nbsp;"
+            f'<a href="https://{AUTHOR_SITE}" style="color: {Theme.accent}; text-decoration: none;">{AUTHOR_SITE}</a>',
+            objectName="hint",
+            alignment=Qt.AlignmentFlag.AlignRight,
+        )
+        credit.setTextFormat(Qt.TextFormat.RichText)
+        credit.setOpenExternalLinks(True)
+        credit.setToolTip(f"Open {AUTHOR_SITE} in your browser")
+        return credit
+
         s.setValue("container", self.format_combo.currentData())
         s.setValue("output_dir", self.out_edit.text().strip())
         s.setValue("custom_output", self.out_custom.isChecked())
