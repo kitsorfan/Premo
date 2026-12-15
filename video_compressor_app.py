@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Video Space Saver: a desktop app around compress_mp4.py.
+"""Video Space Saver: a desktop app around compress_mp4.py, for Windows and Linux.
 
 Drop videos or folders onto the window, pick quality and format, press Start.
-Each file is re-encoded to HEVC (H.265) by ffmpeg, on the NVIDIA GPU when there is one.
+Each file is re-encoded to H.265 (HEVC) or AV1 by FFmpeg, on the NVIDIA GPU when there is one.
 
     python video_compressor_app.py [videos or folders ...]
 
-build.py packages this into a single VideoSpaceSaver.exe.
+build.py packages this as VideoSpaceSaver.exe and its installer on Windows,
+and as an AppImage and a .deb package on Linux.
 """
 
 from __future__ import annotations
@@ -85,6 +86,7 @@ from encode_job import EncodeJob, MediaInfo, NvencSupport, Progress, detect_nven
 APP_NAME = "Video Space Saver"
 APP_VERSION = "1.0.0"
 APP_ID = "kitsorfan.VideoSpaceSaver"  # Windows taskbar grouping
+DESKTOP_ID = "video-space-saver"  # Linux .desktop file name, which ties the window to its menu entry and icon
 SETTINGS_ORG, SETTINGS_APP = "kitsorfan", "VideoSpaceSaver"
 AUTHOR = "Kitsos Orfanopoulos"
 AUTHOR_SITE = "www.kitsorfan.com"
@@ -1672,6 +1674,7 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName(SETTINGS_ORG)
+    app.setDesktopFileName(DESKTOP_ID)
     apply_theme(app)
     app.setWindowIcon(app_icon())
     sys.excepthook = _show_unexpected_error

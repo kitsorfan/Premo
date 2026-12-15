@@ -1,0 +1,4 @@
+# Keep LF line endings in the repo and in checkouts, so Linux scripts and .desktop files work.
+* text=auto eol=lf
+*.png binary
+*.ico binary
