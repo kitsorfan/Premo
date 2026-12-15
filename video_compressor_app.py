@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Video Compressor: a desktop app around compress_mp4.py.
+"""Video Space Saver: a desktop app around compress_mp4.py.
 
 Drop videos or folders onto the window, pick quality and format, press Start.
 Each file is re-encoded to HEVC (H.265) by ffmpeg, on the NVIDIA GPU when there is one.
 
     python video_compressor_app.py [videos or folders ...]
 
-build_exe.py packages this into a single VideoCompressor.exe.
+build.py packages this into a single VideoSpaceSaver.exe.
 """
 
 from __future__ import annotations
@@ -82,9 +82,10 @@ from PySide6.QtWidgets import (
 import compress_mp4
 from encode_job import EncodeJob, MediaInfo, NvencSupport, Progress, detect_nvenc, probe
 
-APP_NAME = "Video Compressor"
+APP_NAME = "Video Space Saver"
 APP_VERSION = "1.0.0"
-APP_ID = "PythonFormatFactory.VideoCompressor"
+APP_ID = "kitsorfan.VideoSpaceSaver"  # Windows taskbar grouping
+SETTINGS_ORG, SETTINGS_APP = "kitsorfan", "VideoSpaceSaver"
 AUTHOR = "Kitsos Orfanopoulos"
 AUTHOR_SITE = "www.kitsorfan.com"
 AUDIO_BITRATE = "192k"
@@ -762,7 +763,7 @@ class MainWindow(QMainWindow):
     def __init__(self, ffmpeg: str, initial_paths: list[Path]) -> None:
         super().__init__()
         self.ffmpeg = ffmpeg
-        self.settings = QSettings("PythonFormatFactory", "VideoCompressor")
+        self.settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
         self.model = QueueModel(self)
         self.bridge = Bridge(self)
         self.bridge.probed.connect(self._on_probed)
@@ -1670,7 +1671,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
-    app.setOrganizationName("PythonFormatFactory")
+    app.setOrganizationName(SETTINGS_ORG)
     apply_theme(app)
     app.setWindowIcon(app_icon())
     sys.excepthook = _show_unexpected_error

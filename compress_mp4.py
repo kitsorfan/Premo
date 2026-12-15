@@ -49,7 +49,7 @@ def run_command_capture(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def resolve_ffmpeg_binary() -> str:
-    # The packaged app (see build_exe.py) carries its own ffmpeg next to the bundled code.
+    # The packaged app (see build.py) carries its own ffmpeg next to the bundled code.
     bundle_dir = getattr(sys, "_MEIPASS", None)
     if bundle_dir:
         bundled = Path(bundle_dir) / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
