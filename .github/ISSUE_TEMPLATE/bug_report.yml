@@ -1,0 +1,49 @@
+name: Bug report
+description: Something doesn't work, or a video comes out wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. If a video failed, hover over its status and paste the message here.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown at the bottom right of the window, such as 1.0.0.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux (.deb)
+        - Linux (AppImage)
+        - Running from source / pipx
+    validations:
+      required: true
+  - type: dropdown
+    id: encoder
+    attributes:
+      label: Encoder
+      options:
+        - NVIDIA GPU, H.265
+        - NVIDIA GPU, AV1
+        - CPU
+        - Don't know
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card
+      placeholder: e.g. NVIDIA GeForce RTX 4070, or none
+  - type: textarea
+    id: video
+    attributes:
+      label: About the video
+      description: Its format, resolution and where it came from (phone, camera, screen recorder...). Please don't upload private videos.
