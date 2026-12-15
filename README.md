@@ -1,59 +1,131 @@
-# Video Compressor
+<div align="center">
 
-Made by Kitsos Orfanopoulos · [www.kitsorfan.com](https://www.kitsorfan.com)
+<img src="docs/icon.png" width="96" alt="">
 
-Makes video files smaller while keeping them looking almost the same as the original. It re-encodes video to H.265 (HEVC) or AV1 with FFmpeg, on an NVIDIA graphics card when there is one, or on the CPU otherwise.
+# Video Space Saver
 
-There are two ways to use it:
+**Make videos smaller. Keep them looking the same.**
 
-- **The desktop app** (`video_compressor_app.py`): drag videos or folders onto the window, pick a quality, press Start.
-- **The command-line tool** (`compress_mp4.py`): the same encoder, for scripts and batch jobs.
+Drag in your videos, press Start, and get copies that take a fraction of the space and are hard to tell from the originals.<br>
+Free and open source, for Windows and Linux.
 
-It reads `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`, and writes `.mp4` or `.mkv`.
+[![Download the latest version](https://img.shields.io/github/v/release/kitsorfan/VideoSpaceSaver?label=Download&style=for-the-badge&color=4f8cff)](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest)
 
-## Install the desktop app
+[![Downloads](https://img.shields.io/github/downloads/kitsorfan/VideoSpaceSaver/total?color=8b5cf6)](https://github.com/kitsorfan/VideoSpaceSaver/releases)
+[![Tests](https://github.com/kitsorfan/VideoSpaceSaver/actions/workflows/ci.yml/badge.svg)](https://github.com/kitsorfan/VideoSpaceSaver/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-4cc26b)](LICENSE)
+![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-969ca7)
 
-The app runs on 64-bit Windows. FFmpeg is included, so there is nothing else to install.
+<img src="docs/screenshot.png" width="880" alt="Video Space Saver after compressing six videos: 5.56 GB saved, 72% smaller">
 
-**With the installer:** run `VideoCompressor-Setup.exe`. By default it installs for your user only, into `%LOCALAPPDATA%\Programs\Video Compressor`, so it needs no admin rights. It adds a Start menu entry, and you can choose a desktop icon and a right-click **Send to → Video Compressor** entry. Uninstall it from **Settings → Apps**.
+</div>
 
-**Without installing:** copy the whole `VideoCompressor` folder from `dist\` anywhere and run `VideoCompressor.exe` in it. Keep the `_internal` folder next to the exe; the app doesn't start without it.
+## Features
 
-To get either of these, build them first: see [Build the app](#build-the-app).
+- **Drag and drop.** Drop videos or whole folders onto the window, subfolders included. On Windows you can also right-click videos and use **Send to**; on Linux, **Open With**.
+- **Looks the same, takes less space.** Five quality levels, calibrated with VMAF. The default, **Balanced**, is hard to tell from the original in normal viewing.
+- **Fast on NVIDIA graphics cards.** Encodes with NVENC when there is a GeForce or RTX card, and with the CPU (x265) otherwise. If the card can't handle a video, that video is redone on the CPU.
+- **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
+- **Your originals stay untouched.** Each copy is saved next to its original as `name_smaller.mp4`, or in a folder you choose, with the subfolders mirrored.
+- **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`.
+- **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
+- **Nothing else to install.** FFmpeg is included, and the Windows installer needs no admin rights.
+- **A command-line tool too**, with the same encoder, for scripts and batch jobs.
 
-## Use the desktop app
+## Download and install
 
-1. Drag videos or folders onto the window, or open them with **Send to**.
-2. Pick a quality, a speed, a codec (H.265 or AV1) and a format (MP4 or MKV). The defaults, **Balanced** quality and **Balanced** speed, give files that are hard to tell from the original in normal viewing.
+| Your system | Download | How to install |
+| --- | --- | --- |
+| **Windows 10 / 11** (64-bit) | [VideoSpaceSaver-Setup.exe](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-Setup.exe) | Run it. |
+| Windows, without installing | [VideoSpaceSaver-Windows-portable.zip](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-Windows-portable.zip) | Unzip it, then run `VideoSpaceSaver.exe`. |
+| **Ubuntu, Debian, Linux Mint, Pop!_OS** | [VideoSpaceSaver-amd64.deb](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-amd64.deb) | `sudo apt install ./VideoSpaceSaver-amd64.deb` |
+| **Any Linux** (Fedora, Arch, openSUSE, ...) | [VideoSpaceSaver-x86_64.AppImage](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-x86_64.AppImage) | Make it executable, then run it. |
+
+Every release lists SHA-256 checksums in `SHA256SUMS.txt`. Older versions are on the [releases page](https://github.com/kitsorfan/VideoSpaceSaver/releases).
+
+### Windows
+
+Run `VideoSpaceSaver-Setup.exe`. It installs for your user only, into `%LOCALAPPDATA%\Programs\Video Space Saver`, so it needs no admin rights. It adds a Start menu entry, and you can choose a desktop icon and a right-click **Send to → Video Space Saver** entry. To uninstall, use **Settings → Apps**.
+
+> [!NOTE]
+> The app isn't code-signed yet, so Windows may say **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
+
+The portable zip needs no installing: unzip it anywhere and run `VideoSpaceSaver.exe`. Keep the `_internal` folder next to it.
+
+### Linux
+
+**Ubuntu, Debian and their relatives:** install the .deb package. It adds Video Space Saver to your app menu and to **Open With** for videos.
+
+```bash
+wget https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-amd64.deb
+sudo apt install ./VideoSpaceSaver-amd64.deb
+```
+
+Start it from the app menu, or run `video-space-saver`. To uninstall: `sudo apt remove video-space-saver`.
+
+**Any other distribution:** use the AppImage. It's a single file that runs without installing.
+
+```bash
+wget https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-x86_64.AppImage
+chmod +x VideoSpaceSaver-x86_64.AppImage
+./VideoSpaceSaver-x86_64.AppImage
+```
+
+Both need a 64-bit system from 2022 or later (glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 or newer).
+
+> [!TIP]
+> If the AppImage says it could not load the Qt platform plugin "xcb", install `libxcb-cursor0` (Debian, Ubuntu) or `xcb-util-cursor` (Fedora, Arch).
+
+### With pipx, on any system
+
+If you have Python 3.10 or newer, [pipx](https://pipx.pypa.io) installs the app straight from this repository:
+
+```bash
+pipx install git+https://github.com/kitsorfan/VideoSpaceSaver
+video-space-saver
+```
+
+This also installs the `compress-video` command-line tool.
+
+## How to use it
+
+1. Drag videos or folders onto the window, or click **Add files** or **Add folder**.
+2. Pick a quality and a speed. The defaults, **Balanced** and **Balanced**, suit most videos.
 3. Press **Start**.
 
-By default each result is saved next to its original as `name_smaller.mp4` (or `.mkv`); you can choose an output folder instead. The app remembers your settings.
+Double-click a video in the queue to play it, or to find its compressed copy once it's done. Right-click for more. The app remembers your settings.
 
-Notes on the choices:
+### Which settings should I pick?
 
-- **MP4** plays almost everywhere. **MKV** keeps every audio and subtitle track untouched.
-- **AV1** files are 15–20% smaller than H.265, but encoding them needs an NVIDIA RTX 40-series card or newer, and older phones and TVs can't play them.
-- If the graphics card fails on a file, the app retries it on the CPU.
+| Quality | What it's for |
+| --- | --- |
+| Smallest file | Sending in a chat or by email. Visibly softer. |
+| Small | Much smaller, with slight softening of fine detail. |
+| **Balanced** (default) | Hard to tell from the original in normal viewing. |
+| High | Footage you want to edit or archive. |
+| Near lossless | The largest files. Hard to tell apart even up close. |
 
-## Use the command-line tool
+- **Speed:** **Fast** finishes sooner, but its files come out 20–30% bigger. **Thorough** makes files a few percent smaller still, but takes longer.
+- **Codec:** **H.265** plays on almost any recent phone, TV or computer. **AV1** is 15–20% smaller, but older devices can't play it, and encoding it needs an NVIDIA RTX 40-series card or newer.
+- **Format:** **MP4** plays almost everywhere. **MKV** keeps every audio and subtitle track untouched.
 
-You need Python 3 and FFmpeg: either FFmpeg on your `PATH`, or `pip install imageio-ffmpeg`.
+## Command-line tool
 
-```powershell
+`compress_mp4.py` is the same encoder without the window. Installed with pipx, it's the `compress-video` command. Run from source, it needs Python 3 and FFmpeg: either FFmpeg on your `PATH`, or `pip install imageio-ffmpeg`.
+
+```bash
 # One file; writes input_smaller.mkv next to it
 python compress_mp4.py input.avi
 
 # One file, to a chosen name
 python compress_mp4.py input.avi -o output.mp4 --container mp4
 
-# A folder; writes to input_folder_output\ unless you pass -o
+# A folder; writes to input_folder_output/ unless you pass -o
 python compress_mp4.py input_folder -o output_folder --recursive
 
 # NVIDIA GPU if there is one, AV1 codec
 python compress_mp4.py input.mp4 --gpu auto --codec av1
 ```
-
-Useful options:
 
 | Option | What it does |
 | --- | --- |
@@ -67,41 +139,66 @@ Useful options:
 
 Run `python compress_mp4.py --help` for the rest.
 
-## Run the app from source
+## For developers
 
-```powershell
+### Run from source
+
+```bash
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements-gui.txt
-.venv\Scripts\python video_compressor_app.py
+.venv/bin/python -m pip install -r requirements-gui.txt      # Windows: .venv\Scripts\python
+.venv/bin/python video_compressor_app.py
 ```
 
-You can pass videos or folders as arguments to queue them at start-up.
+You can pass videos or folders as arguments to queue them at start-up. On Linux, Qt needs a few system libraries; on Ubuntu: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0`.
 
-## Build the app
+### Run the tests
 
-You need 64-bit Python on Windows. Do the virtual environment setup from [Run the app from source](#run-the-app-from-source) once, then:
-
-```powershell
-.venv\Scripts\python build_exe.py
+```bash
+.venv/bin/python -m pip install pytest
+.venv/bin/python -m pytest
 ```
 
-This makes `dist\VideoCompressor\VideoCompressor.exe`. If [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed, it also makes the installer `dist\VideoCompressor-Setup.exe`. To install Inno Setup:
+The tests encode a generated clip with the command-line tool and check that the app starts.
 
-```powershell
-winget install JRSoftware.InnoSetup
+### Build the packages
+
+```bash
+.venv/bin/python build.py      # Windows: .venv\Scripts\python build.py
 ```
 
-`build_exe.py --onefile` makes a single portable `dist\VideoCompressor.exe` instead. It needs no folder or installer, but takes 10 seconds or more to start every time, because Windows unpacks and virus-scans about 170 MB on each launch.
+On Windows this makes `dist\VideoSpaceSaver\VideoSpaceSaver.exe` and the portable zip. If [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`), it also makes the installer.
 
-The version number comes from `APP_VERSION` in `video_compressor_app.py`.
+On Linux it makes `dist/VideoSpaceSaver/VideoSpaceSaver`, plus the .deb package if `dpkg-deb` is installed, and the AppImage if [appimagetool](https://github.com/AppImage/appimagetool/releases) is on your `PATH` or named by `APPIMAGETOOL`.
 
-## Files
+`build.py --onefile` makes a single portable executable instead.
+
+### Make a release
+
+1. Set `APP_VERSION` in `video_compressor_app.py`, and describe the changes in `CHANGELOG.md`.
+2. Commit, then tag and push: `git tag v1.2.0 && git push origin main v1.2.0`.
+
+The [Release workflow](.github/workflows/release.yml) builds every package on Windows and Linux and checks that each one starts. It installs the .deb on Ubuntu 22.04, 24.04 and 26.04, then publishes the release with its notes and checksums. To try the packages without publishing, run the workflow by hand from the **Actions** tab.
+
+### Project layout
 
 | File | Purpose |
 | --- | --- |
 | `video_compressor_app.py` | The desktop app (PySide6). |
 | `compress_mp4.py` | The command-line tool, and the encoding settings the app uses. |
 | `encode_job.py` | Probing files, detecting the GPU and running FFmpeg with progress, for the app. |
-| `build_exe.py` | Builds the exe with PyInstaller and the installer with Inno Setup. |
-| `installer.iss` | The Inno Setup script. |
-| `requirements-gui.txt` | Python packages for the app and its build. |
+| `build.py` | Builds the app with PyInstaller, then the Windows installer or the Linux packages. |
+| `installer.iss` | The Inno Setup script for the Windows installer. |
+| `tests/` | End-to-end tests. |
+| `.github/workflows/` | Tests on every push; builds and publishes releases on version tags. |
+
+## Contributing
+
+Bug reports and ideas are welcome: [open an issue](https://github.com/kitsorfan/VideoSpaceSaver/issues/new/choose). Pull requests too. Please run the tests first.
+
+## License
+
+Video Space Saver is under the [MIT License](LICENSE). The downloads also include FFmpeg (GPL v3), Qt and PySide6 (LGPL v3) and the Python runtime, each under its own license: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+<div align="center">
+<sub>Made by Kitsos Orfanopoulos · <a href="https://www.kitsorfan.com">www.kitsorfan.com</a></sub>
+</div>
