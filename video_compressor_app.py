@@ -89,7 +89,7 @@ import compress_mp4
 from encode_job import NO_WINDOW, EncodeJob, MediaInfo, NvencSupport, Progress, detect_nvenc, probe
 
 APP_NAME = "Video Space Saver"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APP_ID = "kitsorfan.VideoSpaceSaver"  # Windows taskbar grouping
 DESKTOP_ID = "video-space-saver"  # Linux .desktop file name, which ties the window to its menu entry and icon
 SETTINGS_ORG, SETTINGS_APP = "kitsorfan", "VideoSpaceSaver"
