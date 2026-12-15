@@ -134,9 +134,9 @@ jobs:
       - name: Install the .deb and start the app
         run: |
           sudo apt-get update
-          sudo apt-get install -y ./VideoSpaceSaver-amd64.deb
+          sudo apt-get install -y ./VideoSpaceSaver-amd64.deb desktop-file-utils
           video-space-saver --self-test
-          desktop-file-validate /usr/share/applications/video-space-saver.desktop || true
+          desktop-file-validate /usr/share/applications/video-space-saver.desktop
 
       - name: Start the AppImage
         run: |
