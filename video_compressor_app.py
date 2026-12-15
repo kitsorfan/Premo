@@ -5,6 +5,7 @@ Drop videos or folders onto the window, pick quality and format, press Start.
 Each file is re-encoded to H.265 (HEVC) or AV1 by FFmpeg, on the NVIDIA GPU when there is one.
 
     python video_compressor_app.py [videos or folders ...]
+    python video_compressor_app.py --self-test    start up, check FFmpeg, and quit (for CI)
 
 build.py packages this as VideoSpaceSaver.exe and its installer on Windows,
 and as an AppImage and a .deb package on Linux.
@@ -81,7 +82,7 @@ from PySide6.QtWidgets import (
 )
 
 import compress_mp4
-from encode_job import EncodeJob, MediaInfo, NvencSupport, Progress, detect_nvenc, probe
+from encode_job import NO_WINDOW, EncodeJob, MediaInfo, NvencSupport, Progress, detect_nvenc, probe
 
 APP_NAME = "Video Space Saver"
 APP_VERSION = "1.0.0"
@@ -1685,9 +1686,23 @@ def main() -> int:
         QMessageBox.critical(None, APP_NAME, "FFmpeg could not be found.\n\nInstall FFmpeg, or run:  pip install imageio-ffmpeg")
         return 2
 
+    if "--self-test" in sys.argv[1:]:
+        return self_test(ffmpeg)
+
     window = MainWindow(ffmpeg, [Path(arg) for arg in sys.argv[1:] if not arg.startswith("-")])
     window.show()
     return app.exec()
+
+
+def self_test(ffmpeg: str) -> int:
+    """Build the main window and run the bundled FFmpeg, then quit: proves a packaged build works."""
+    window = MainWindow(ffmpeg, [])
+    QApplication.processEvents()
+    window.pool.shutdown(wait=True)
+    result = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True, creationflags=NO_WINDOW)
+    first_line = (result.stdout.splitlines() or ["no output"])[0]
+    print(f"{APP_NAME} {APP_VERSION}: window OK; FFmpeg at {ffmpeg}: {first_line}", flush=True)
+    return result.returncode
 
 
 if __name__ == "__main__":
