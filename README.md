@@ -95,6 +95,8 @@ This also installs the `compress-video` command-line tool.
 
 Double-click a video in the queue to play it, or to find its compressed copy once it's done. Right-click for more. The app remembers your settings.
 
+Press **F1**, or click **About Video Space Saver** at the bottom right, for the version and license, and to report a bug.
+
 ### Which settings should I pick?
 
 | Quality | What it's for |
@@ -193,7 +195,7 @@ The [Release workflow](.github/workflows/release.yml) builds every package on Wi
 
 ## Contributing
 
-Bug reports and ideas are welcome: [open an issue](https://github.com/kitsorfan/VideoSpaceSaver/issues/new/choose). Pull requests too. Please run the tests first.
+Bug reports and ideas are welcome: [open an issue](https://github.com/kitsorfan/VideoSpaceSaver/issues/new/choose), or use **Report a bug** in the app's About window, which fills in your version and system. Pull requests too. Please run the tests first.
 
 ## License
 

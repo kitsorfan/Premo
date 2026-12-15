@@ -2,6 +2,16 @@
 
 All notable changes to Video Space Saver. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- An About window (F1, or the link at the bottom right) with the version, the license and third-party notices, and buttons to report a bug, see the source code and get the latest version. **Report a bug** opens GitHub's bug form with your version and system already filled in.
+
+### Changed
+
+- The credit line under the status bar moved into the About window.
+
 ## [1.0.0] - 2026-12-15
 
 The first public release.

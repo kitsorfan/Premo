@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from urllib.parse import urlencode
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -58,6 +60,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -77,6 +80,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QTableView,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -91,6 +95,8 @@ DESKTOP_ID = "video-space-saver"  # Linux .desktop file name, which ties the win
 SETTINGS_ORG, SETTINGS_APP = "kitsorfan", "VideoSpaceSaver"
 AUTHOR = "Kitsos Orfanopoulos"
 AUTHOR_SITE = "www.kitsorfan.com"
+REPO_URL = "https://github.com/kitsorfan/VideoSpaceSaver"
+TAGLINE = "Make videos smaller. Keep them looking the same."
 AUDIO_BITRATE = "192k"
 
 # (label, libx265 CRF, HEVC NVENC CQ, AV1 NVENC CQ, hint). Lower numbers mean better quality and bigger
@@ -450,6 +456,8 @@ QLabel#valueLabel {{ color: {T.accent}; font-weight: 600; }}
 QLabel#valueLabel:disabled {{ color: {T.disabled}; }}
 QLabel#statusTitle {{ font-size: 11pt; font-weight: 600; }}
 QLabel#dropTitle {{ font-size: 16pt; font-weight: 600; }}
+QLabel#aboutTitle {{ font-size: 18pt; font-weight: 700; }}
+QTextBrowser {{ background: {T.panel}; border: 1px solid {T.border}; border-radius: 8px; padding: 6px 8px; }}
 
 QPushButton {{
     background: {T.raised}; border: 1px solid {T.border}; border-radius: 7px; padding: 6px 14px;
@@ -759,6 +767,144 @@ def set_active(widget: QWidget, active: bool) -> None:
     widget.style().polish(widget)
 
 
+# ---------------------------------------------------------------- about
+
+
+def licenses_folder() -> Path | None:
+    """The folder of license texts next to the packaged app, if this is one."""
+    if not getattr(sys, "frozen", False):
+        return None
+    folder = Path(sys.executable).resolve().parent / "licenses"
+    return folder if folder.is_dir() else None
+
+
+def read_license_file(packaged_name: str, source_name: str) -> str | None:
+    """A license file from the packaged app (folder or one-file build), or from a source checkout."""
+    candidates = [Path(__file__).resolve().parent / source_name]
+    if folder := licenses_folder():
+        candidates.insert(0, folder / packaged_name)
+    if bundle_dir := getattr(sys, "_MEIPASS", None):
+        candidates.insert(0, Path(bundle_dir) / "licenses" / packaged_name)
+    for path in candidates:
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return None
+
+
+def license_markdown() -> str:
+    license_text = read_license_file("LICENSE.txt", "LICENSE") or (
+        f"{APP_NAME} is under the [MIT License]({REPO_URL}/blob/main/LICENSE)."
+    )
+    notices = read_license_file("THIRD-PARTY-NOTICES.md", "THIRD-PARTY-NOTICES.md") or (
+        f"It uses FFmpeg, Qt and PySide6, each under its own license: "
+        f"see [THIRD-PARTY-NOTICES.md]({REPO_URL}/blob/main/THIRD-PARTY-NOTICES.md)."
+    )
+    # Shrink the notices' headings to fit a small window.
+    notices = re.sub(r"^(#+) ", lambda m: "#" * min(6, len(m.group(1)) + 3) + " ", notices, flags=re.MULTILINE)
+    return f"{license_text}\n\n---\n\n{notices}"
+
+
+def install_kind() -> str:
+    """How this copy runs, in the words of the bug report form's System list."""
+    if not getattr(sys, "frozen", False):
+        return "Running from source / pipx"
+    if sys.platform == "win32":
+        return "Windows 11" if sys.getwindowsversion().build >= 22000 else "Windows 10"
+    return "Linux (AppImage)" if os.environ.get("APPIMAGE") else "Linux (.deb)"
+
+
+def bug_report_url() -> str:
+    """GitHub's bug report form, with the version and system already filled in."""
+    query = urlencode({"template": "bug_report.yml", "version": APP_VERSION, "system": install_kind()})
+    return f"{REPO_URL}/issues/new?{query}"
+
+
+def open_url(url: str) -> None:
+    QDesktopServices.openUrl(QUrl(url))
+
+
+class AboutDialog(QDialog):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"About {APP_NAME}")
+        self.resize(600, 640)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(10)
+
+        header = QHBoxLayout()
+        header.setSpacing(16)
+        icon = QLabel()
+        icon.setPixmap(app_icon().pixmap(80, 80))
+        header.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        titles.addWidget(QLabel(APP_NAME, objectName="aboutTitle"))
+        titles.addWidget(QLabel(f"Version {APP_VERSION}", objectName="hint"))
+        titles.addSpacing(4)
+        titles.addWidget(QLabel(TAGLINE))
+        credit = QLabel(
+            f'Made by {AUTHOR}&nbsp; · &nbsp;<a href="https://{AUTHOR_SITE}" '
+            f'style="color: {Theme.accent}; text-decoration: none;">{AUTHOR_SITE}</a>'
+        )
+        credit.setTextFormat(Qt.TextFormat.RichText)
+        credit.setOpenExternalLinks(True)
+        titles.addWidget(credit)
+        header.addLayout(titles, 1)
+        layout.addLayout(header)
+
+        layout.addSpacing(6)
+        links = QHBoxLayout()
+        for text, tip, url in (
+            ("Report a bug", "Tell us what went wrong, on GitHub. The version and system are filled in for you.", bug_report_url()),
+            ("Source code", "See the code, ask for a feature, or contribute, on GitHub.", REPO_URL),
+            ("Latest version", "Open the downloads page, to see if there's a newer version.", f"{REPO_URL}/releases/latest"),
+        ):
+            button = QPushButton(text)
+            button.setToolTip(tip)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _=False, url=url: open_url(url))
+            links.addWidget(button)
+        links.addStretch()
+        layout.addLayout(links)
+
+        layout.addSpacing(8)
+        layout.addWidget(QLabel("License", objectName="fieldLabel"))
+        layout.addWidget(
+            QLabel(
+                f"{APP_NAME} is free and open source under the MIT License. "
+                "It includes FFmpeg (GPL v3) and Qt (LGPL v3), each under its own license.",
+                objectName="hint",
+                wordWrap=True,
+            )
+        )
+        text = QTextBrowser()
+        text.setOpenLinks(False)  # relative links point into the repository; open every link in the browser
+        text.anchorClicked.connect(self._open_link)
+        text.setMarkdown(license_markdown())
+        layout.addWidget(text, 1)
+
+        buttons = QHBoxLayout()
+        if folder := licenses_folder():
+            show_folder = QPushButton("Open licenses folder")
+            show_folder.setToolTip(f"The full license texts of everything included:\n{folder}")
+            show_folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+            buttons.addWidget(show_folder)
+        buttons.addStretch()
+        close = QPushButton("Close")
+        close.setDefault(True)
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+
+    def _open_link(self, url: QUrl) -> None:
+        if url.isRelative():
+            url = QUrl(f"{REPO_URL}/blob/main/{url.toString()}")
+        QDesktopServices.openUrl(url)
+
+
 # ---------------------------------------------------------------- main window
 
 
@@ -813,7 +959,7 @@ class MainWindow(QMainWindow):
         bottom = QVBoxLayout()
         bottom.setSpacing(6)
         bottom.addWidget(self._build_bottom_bar())
-        bottom.addWidget(self._build_credit())
+        bottom.addWidget(self._build_footer())
         root.addLayout(bottom)
         self.setCentralWidget(central)
 
@@ -821,6 +967,10 @@ class MainWindow(QMainWindow):
         start_shortcut.setShortcut(QKeySequence("Ctrl+Return"))
         start_shortcut.triggered.connect(self._toggle_start)
         self.addAction(start_shortcut)
+        about_shortcut = QAction(self)
+        about_shortcut.setShortcut(QKeySequence(QKeySequence.StandardKey.HelpContents))
+        about_shortcut.triggered.connect(self._show_about)
+        self.addAction(about_shortcut)
 
     def _build_queue_card(self) -> QFrame:
         self.queue_card = QFrame(objectName="card")
@@ -1044,17 +1194,19 @@ class MainWindow(QMainWindow):
         grid.setColumnStretch(0, 1)
         return bar
 
-    def _build_credit(self) -> QLabel:
-        credit = QLabel(
-            f"{APP_NAME} {APP_VERSION}&nbsp; · &nbsp;Made by {AUTHOR}&nbsp; · &nbsp;"
-            f'<a href="https://{AUTHOR_SITE}" style="color: {Theme.accent}; text-decoration: none;">{AUTHOR_SITE}</a>',
+    def _build_footer(self) -> QLabel:
+        about = QLabel(
+            f'<a href="#about" style="color: {Theme.accent}; text-decoration: none;">About {APP_NAME}</a>',
             objectName="hint",
             alignment=Qt.AlignmentFlag.AlignRight,
         )
-        credit.setTextFormat(Qt.TextFormat.RichText)
-        credit.setOpenExternalLinks(True)
-        credit.setToolTip(f"Open {AUTHOR_SITE} in your browser")
-        return credit
+        about.setTextFormat(Qt.TextFormat.RichText)
+        about.linkActivated.connect(lambda _: self._show_about())
+        about.setToolTip("Version, license, and how to report a bug (F1).")
+        return about
+
+    def _show_about(self) -> None:
+        AboutDialog(self).exec()
 
     # ------------------------------------------------------------ settings
 
@@ -1695,8 +1847,10 @@ def main() -> int:
 
 
 def self_test(ffmpeg: str) -> int:
-    """Build the main window and run the bundled FFmpeg, then quit: proves a packaged build works."""
+    """Build the main window and the About window, and run the bundled FFmpeg, then quit:
+    proves a packaged build works."""
     window = MainWindow(ffmpeg, [])
+    AboutDialog(window)
     QApplication.processEvents()
     window.pool.shutdown(wait=True)
     result = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True, creationflags=NO_WINDOW)
