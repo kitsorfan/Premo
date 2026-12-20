@@ -2,6 +2,16 @@
 
 All notable changes to Video Space Saver. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Update checks.** Once a day the app asks GitHub whether there's a newer version. When there is, an **Update available** button appears at the bottom of the window, and opens the new version's page, with what's new and the downloads. Only the version number is fetched. Untick **Check for updates automatically**, in the About window, to turn it off.
+
+### Changed
+
+- The About window's **Latest version** button is now **Check for updates**, and the window shows whether you have the newest version.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added
@@ -58,6 +68,7 @@ The first public release.
 - Linux: an AppImage for any distribution, and a .deb package for Ubuntu, Debian and their relatives.
 - FFmpeg is included in every download.
 
+[Unreleased]: https://github.com/kitsorfan/VideoSpaceSaver/compare/v1.2.0...HEAD
 [1.2.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.2.0
 [1.1.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.1.0
 [1.0.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.0.0

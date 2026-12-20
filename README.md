@@ -32,6 +32,7 @@ Free and open source, for Windows and Linux.
 - **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
 - **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs.
 - **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
+- **Tells you when there's a new version.** Once a day it asks GitHub for the newest version's number, and nothing else. You can turn this off.
 - **Nothing else to install.** FFmpeg is included, and the Windows installer needs no admin rights.
 - **A command-line tool too**, with the same encoder, for scripts and batch jobs.
 
@@ -98,7 +99,9 @@ This also installs the `compress-video` command-line tool.
 
 Double-click a video in the queue to play it, or to find its compressed copy once it's done. Right-click for more. The app remembers your settings.
 
-Press **F1**, or click **About Video Space Saver** at the bottom right, for the version and license, and to report a bug.
+Press **F1**, or click **About Video Space Saver** at the bottom right, for the version and license, to check for updates, and to report a bug.
+
+When a new version is out, an **Update available** button appears next to it. Click it to see what's new and download it. To stop the daily check, untick **Check for updates automatically** in the About window.
 
 ### Shrink a whole folder in place
 
@@ -180,7 +183,7 @@ You can pass videos or folders as arguments to queue them at start-up. On Linux,
 .venv/bin/python -m pytest
 ```
 
-The tests encode generated clips with the command-line tool and with the app, in a folder tree of its own, including replacing the originals. They also check each way that replacing a file can go wrong.
+The tests encode generated clips with the command-line tool and with the app, in a folder tree of its own, including replacing the originals. They also check each way that replacing a file can go wrong, and the update checks, against a stand-in for GitHub.
 
 ### Build the packages
 
@@ -208,6 +211,7 @@ The [Release workflow](.github/workflows/release.yml) builds every package on Wi
 | `video_compressor_app.py` | The desktop app (PySide6). |
 | `compress_mp4.py` | The command-line tool, and the encoding settings the app uses. |
 | `encode_job.py` | Probing files, detecting the GPU and running FFmpeg with progress, for the app. |
+| `update_check.py` | Asking GitHub, once a day, whether there's a newer version. |
 | `video_files.py` | Finding the videos in folder trees, and putting compressed videos in place, or in place of their originals. |
 | `build.py` | Builds the app with PyInstaller, then the Windows installer or the Linux packages. |
 | `installer.iss` | The Inno Setup script for the Windows installer. |

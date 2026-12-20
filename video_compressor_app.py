@@ -59,6 +59,7 @@ from PySide6.QtGui import (
     QPixmap,
     QPolygonF,
 )
+from PySide6.QtNetwork import QSslSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -92,6 +93,7 @@ from PySide6.QtWidgets import (
 import compress_mp4
 import video_files
 from encode_job import NO_WINDOW, EncodeJob, MediaInfo, NvencSupport, Progress, detect_nvenc, probe
+from update_check import Updates
 from video_files import COMPACT_CODECS, TRASH_NAME, Outcome, Verdict
 
 APP_NAME = "Video Space Saver"
@@ -176,6 +178,10 @@ SKIP_COMPACT_TIP = (
 KEEP_AWAKE_TIP = (
     "Stops the computer from going to sleep until the queue is finished,\n"
     "so a big batch can run overnight, or for days. The screen can still turn off."
+)
+AUTO_CHECK_TIP = (
+    "Once a day, ask GitHub for the newest version's number, and show a button\n"
+    "at the bottom of the window when there's a newer one. Nothing else is sent."
 )
 KEEP_NAME_HINTS = {  # see video_files.SAME_FORMAT
     "mp4": "MP4, MOV and M4V files keep their names",
@@ -588,6 +594,11 @@ QPushButton#primary:hover {{ background: {T.accent_hover}; }}
 QPushButton#primary[running="true"] {{ background: {T.stop}; }}
 QPushButton#primary[running="true"]:hover {{ background: {T.stop_hover}; }}
 QPushButton#primary:disabled {{ background: #2b3550; color: #8892a6; }}
+QPushButton#updateNotice {{
+    background: rgba(79, 140, 255, 0.14); border: 1px solid rgba(79, 140, 255, 0.45); border-radius: 10px;
+    color: {T.accent_hover}; font-size: 9pt; font-weight: 600; padding: 1px 12px;
+}}
+QPushButton#updateNotice:hover {{ background: rgba(79, 140, 255, 0.26); border-color: {T.accent}; }}
 
 QComboBox, QLineEdit {{
     background: {T.raised}; border: 1px solid {T.border}; border-radius: 7px; padding: 6px 10px;
@@ -1008,9 +1019,14 @@ def open_url(url: str) -> None:
     QDesktopServices.openUrl(QUrl(url))
 
 
+def link(text: str, url: str) -> str:
+    return f'<a href="{url}" style="color: {Theme.accent}; text-decoration: none;">{text}</a>'
+
+
 class AboutDialog(QDialog):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, updates: Updates, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.updates = updates
         self.setWindowTitle(f"About {APP_NAME}")
         self.resize(600, 640)
         layout = QVBoxLayout(self)
@@ -1025,13 +1041,18 @@ class AboutDialog(QDialog):
         titles = QVBoxLayout()
         titles.setSpacing(2)
         titles.addWidget(QLabel(APP_NAME, objectName="aboutTitle"))
-        titles.addWidget(QLabel(f"Version {APP_VERSION}", objectName="hint"))
+        version_row = QHBoxLayout()
+        version_row.setSpacing(0)
+        version_row.addWidget(QLabel(f"Version {APP_VERSION}", objectName="hint"))
+        self.update_status = QLabel(objectName="hint")
+        self.update_status.setTextFormat(Qt.TextFormat.RichText)
+        self.update_status.linkActivated.connect(open_url)
+        version_row.addWidget(self.update_status)
+        version_row.addStretch()
+        titles.addLayout(version_row)
         titles.addSpacing(4)
         titles.addWidget(QLabel(TAGLINE))
-        credit = QLabel(
-            f'Made by {AUTHOR}&nbsp; · &nbsp;<a href="https://{AUTHOR_SITE}" '
-            f'style="color: {Theme.accent}; text-decoration: none;">{AUTHOR_SITE}</a>'
-        )
+        credit = QLabel(f"Made by {AUTHOR}&nbsp; · &nbsp;{link(AUTHOR_SITE, f'https://{AUTHOR_SITE}')}")
         credit.setTextFormat(Qt.TextFormat.RichText)
         credit.setOpenExternalLinks(True)
         titles.addWidget(credit)
@@ -1043,15 +1064,24 @@ class AboutDialog(QDialog):
         for text, tip, url in (
             ("Report a bug", "Tell us what went wrong, on GitHub. The version and system are filled in for you.", bug_report_url()),
             ("Source code", "See the code, ask for a feature, or contribute, on GitHub.", REPO_URL),
-            ("Latest version", "Open the downloads page, to see if there's a newer version.", f"{REPO_URL}/releases/latest"),
         ):
             button = QPushButton(text)
             button.setToolTip(tip)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _=False, url=url: open_url(url))
             links.addWidget(button)
+        self.btn_check = QPushButton("Check for updates")
+        self.btn_check.setToolTip("Ask GitHub now whether there's a newer version.")
+        self.btn_check.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check.clicked.connect(updates.check)
+        links.addWidget(self.btn_check)
         links.addStretch()
         layout.addLayout(links)
+        self.chk_auto_check = QCheckBox("Check for updates automatically")
+        self.chk_auto_check.setToolTip(AUTO_CHECK_TIP)
+        self.chk_auto_check.setChecked(updates.enabled)
+        self.chk_auto_check.toggled.connect(updates.set_enabled)
+        layout.addWidget(self.chk_auto_check)
 
         layout.addSpacing(8)
         layout.addWidget(QLabel("License", objectName="fieldLabel"))
@@ -1082,6 +1112,28 @@ class AboutDialog(QDialog):
         buttons.addWidget(close)
         layout.addLayout(buttons)
 
+        updates.changed.connect(self._show_update_status)
+        self._show_update_status()
+
+    def _show_update_status(self) -> None:
+        updates = self.updates
+        self.btn_check.setEnabled(not updates.checking)
+        tip = ""
+        if updates.checking:
+            text = "Checking for updates…"
+        elif updates.release is not None:
+            text = link(f"Version {updates.release.version} is available", updates.release.url)
+            tip = "Open its page on GitHub, with what's new and the downloads."
+        elif updates.error:
+            text = "Couldn't check for updates"
+            tip = updates.error
+        elif updates.checked_at:
+            text = "Up to date"
+        else:
+            text = ""
+        self.update_status.setText(f"&nbsp; · &nbsp;{text}" if text else "")
+        self.update_status.setToolTip(tip)
+
     def _open_link(self, url: QUrl) -> None:
         if url.isRelative():
             url = QUrl(f"{REPO_URL}/blob/main/{url.toString()}")
@@ -1109,6 +1161,7 @@ class MainWindow(QMainWindow):
         self.scans_pending: list[Path] = []
         self.scan_found = self.scan_added = 0
         self.sleep_blocker = SleepBlocker()
+        self.updates = Updates(APP_VERSION, self.settings, parent=self)  # main() starts its checks
 
         self.nvenc: NvencSupport | None = None  # None until the start-up check reports
         self.running = False
@@ -1130,6 +1183,8 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._load_settings()
         self._refresh()
+        self.updates.changed.connect(self._show_update_notice)
+        self._show_update_notice()
 
         self.pool.submit(lambda: self.bridge.gpu_checked.emit(detect_nvenc(self.ffmpeg)))
         if initial_paths:
@@ -1406,19 +1461,40 @@ class MainWindow(QMainWindow):
         grid.setColumnStretch(0, 1)
         return bar
 
-    def _build_footer(self) -> QLabel:
-        about = QLabel(
-            f'<a href="#about" style="color: {Theme.accent}; text-decoration: none;">About {APP_NAME}</a>',
-            objectName="hint",
-            alignment=Qt.AlignmentFlag.AlignRight,
-        )
+    def _build_footer(self) -> QWidget:
+        footer = QWidget()
+        row = QHBoxLayout(footer)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(14)
+        row.addStretch()
+        self.btn_update = QPushButton(objectName="updateNotice")
+        self.btn_update.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_update.clicked.connect(lambda: open_url(self.updates.release.url))
+        footer.setMinimumHeight(self.btn_update.sizeHint().height())  # no jump when it appears
+        self.btn_update.hide()
+        row.addWidget(self.btn_update)
+        about = QLabel(link(f"About {APP_NAME}", "#about"), objectName="hint")
         about.setTextFormat(Qt.TextFormat.RichText)
         about.linkActivated.connect(lambda _: self._show_about())
-        about.setToolTip("Version, license, and how to report a bug (F1).")
-        return about
+        about.setToolTip("Version, license, updates, and how to report a bug (F1).")
+        row.addWidget(about)
+        return footer
 
     def _show_about(self) -> None:
-        AboutDialog(self).exec()
+        dialog = AboutDialog(self.updates, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.exec()
+
+    def _show_update_notice(self) -> None:
+        """The update button, while there's a newer version and automatic checks are on."""
+        release = self.updates.release
+        self.btn_update.setVisible(release is not None and self.updates.enabled)
+        if release is not None:
+            self.btn_update.setText(f"Update available: version {release.version}")
+            self.btn_update.setToolTip(
+                f"You have version {APP_VERSION}. Open version {release.version}'s page on GitHub,\n"
+                "with what's new and the downloads."
+            )
 
     # ------------------------------------------------------------ settings
 
@@ -2221,20 +2297,22 @@ def main() -> int:
 
     window = MainWindow(ffmpeg, [Path(arg) for arg in sys.argv[1:] if not arg.startswith("-")])
     window.show()
+    window.updates.start()
     return app.exec()
 
 
 def self_test(ffmpeg: str) -> int:
-    """Build the main window and the About window, and run the bundled FFmpeg, then quit:
-    proves a packaged build works."""
+    """Build the main window and the About window, check that HTTPS works for update checks, and run the
+    bundled FFmpeg, then quit: proves a packaged build works."""
     window = MainWindow(ffmpeg, [])
-    AboutDialog(window)
+    AboutDialog(window.updates, window)
     QApplication.processEvents()
     window.pool.shutdown(wait=True)
+    tls = QSslSocket.activeBackend() if QSslSocket.supportsSsl() else None
     result = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True, creationflags=NO_WINDOW)
     first_line = (result.stdout.splitlines() or ["no output"])[0]
-    print(f"{APP_NAME} {APP_VERSION}: window OK; FFmpeg at {ffmpeg}: {first_line}", flush=True)
-    return result.returncode
+    print(f"{APP_NAME} {APP_VERSION}: window OK; HTTPS: {tls or 'missing'}; FFmpeg at {ffmpeg}: {first_line}", flush=True)
+    return result.returncode or (0 if tls else 1)
 
 
 if __name__ == "__main__":
