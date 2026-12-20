@@ -193,22 +193,126 @@ DROP_HINTS = {
 }
 
 
+@dataclass(frozen=True)
 class Theme:
-    bg = "#16171b"
-    panel = "#1f2126"
-    raised = "#292c33"
-    track = "#30343c"
-    border = "#353941"
-    text = "#e8e9ec"
-    muted = "#969ca7"
-    disabled = "#5c616b"
-    accent = "#4f8cff"
-    accent_hover = "#6d9fff"
-    stop = "#c94a44"
-    stop_hover = "#dc5b55"
-    success = "#4cc26b"
-    danger = "#f06b6b"
-    warning = "#e3b341"
+    """The app's colors. There are two, DARK and LIGHT, and the app follows the system's choice."""
+
+    name: str
+    bg: str  # the window
+    panel: str  # the cards on it
+    raised: str  # buttons and fields
+    raised_hover: str
+    raised_pressed: str
+    popup: str  # menus, tooltips and drop-down lists
+    track: str  # the empty part of progress bars and the slider
+    border: str
+    border_hover: str
+    row_line: str  # between the queue's rows
+    text: str
+    muted: str
+    disabled: str  # the text of disabled controls
+    disabled_bg: str
+    disabled_border: str
+    box_border: str  # checkboxes and radio buttons
+    box_disabled_border: str
+    box_disabled_dot: str  # in a disabled radio button that's on
+    accent: str
+    accent_hover: str
+    link: str
+    primary_disabled: str  # the Start button while there's nothing to start
+    primary_disabled_text: str
+    stop: str
+    stop_hover: str
+    success: str
+    danger: str
+    warning: str
+    drop_border: str
+    drop_bg: str
+    drop_active_bg: str
+    scroll_handle: str
+    scroll_handle_hover: str
+    slider_handle_border: str
+
+
+DARK = Theme(
+    name="dark",
+    bg="#16171b",
+    panel="#1f2126",
+    raised="#292c33",
+    raised_hover="#323640",
+    raised_pressed="#262930",
+    popup="#292c33",
+    track="#30343c",
+    border="#353941",
+    border_hover="#4a4f5a",
+    row_line="#2a2d33",
+    text="#e8e9ec",
+    muted="#969ca7",
+    disabled="#5c616b",
+    disabled_bg="#22252a",
+    disabled_border="#2c2f35",
+    box_border="#5a616d",
+    box_disabled_border="#3a3e46",
+    box_disabled_dot="#9aa0aa",
+    accent="#4f8cff",
+    accent_hover="#6d9fff",
+    link="#4f8cff",
+    primary_disabled="#2b3550",
+    primary_disabled_text="#8892a6",
+    stop="#c94a44",
+    stop_hover="#dc5b55",
+    success="#4cc26b",
+    danger="#f06b6b",
+    warning="#e3b341",
+    drop_border="#3b4049",
+    drop_bg="#1b1d21",
+    drop_active_bg="#1d2433",
+    scroll_handle="#3a3e47",
+    scroll_handle_hover="#4a4f5a",
+    slider_handle_border="#ffffff",
+)
+LIGHT = Theme(
+    name="light",
+    bg="#eef0f3",
+    panel="#ffffff",
+    raised="#f6f7f9",
+    raised_hover="#eceef2",
+    raised_pressed="#e2e5ea",
+    popup="#ffffff",
+    track="#e2e5ea",
+    border="#d6dae0",
+    border_hover="#b3b9c3",
+    row_line="#eceef1",
+    text="#1d2026",
+    muted="#5f6672",
+    disabled="#a3a9b3",
+    disabled_bg="#f1f2f4",
+    disabled_border="#e2e5e9",
+    box_border="#9aa1ac",
+    box_disabled_border="#d6dae0",
+    box_disabled_dot="#ffffff",
+    accent="#2f6fe4",
+    accent_hover="#2560cc",
+    link="#215fd0",
+    primary_disabled="#c5d4f2",
+    primary_disabled_text="#f5f8ff",
+    stop="#d0453f",
+    stop_hover="#b93a35",
+    success="#1b7f39",
+    danger="#c8312f",
+    warning="#9a6700",
+    drop_border="#c3c9d2",
+    drop_bg="#f7f8fa",
+    drop_active_bg="#eaf1ff",
+    scroll_handle="#c7ccd4",
+    scroll_handle_hover="#a9b0bb",
+    slider_handle_border="#b3b9c3",
+)
+_theme = DARK  # the one in use: see Appearance
+
+
+def theme() -> Theme:
+    return _theme
 
 
 class Status(Enum):
@@ -221,13 +325,13 @@ class Status(Enum):
     STOPPED = "Stopped"
 
 
-STATUS_COLORS = {
-    Status.WAITING: Theme.muted,
-    Status.DONE: Theme.success,
-    Status.KEPT: Theme.muted,
-    Status.SKIPPED: Theme.muted,
-    Status.FAILED: Theme.danger,
-    Status.STOPPED: Theme.warning,
+STATUS_COLORS = {  # names of Theme colors
+    Status.WAITING: "muted",
+    Status.DONE: "success",
+    Status.KEPT: "muted",
+    Status.SKIPPED: "muted",
+    Status.FAILED: "danger",
+    Status.STOPPED: "warning",
 }
 FINISHED = {Status.DONE, Status.KEPT, Status.SKIPPED, Status.FAILED}
 READY = {Status.WAITING, Status.STOPPED}
@@ -487,10 +591,10 @@ def app_icon() -> QIcon:
 
 # ---------------------------------------------------------------- theme
 
-_style_images_dir: QTemporaryDir | None = None  # must outlive the stylesheet that points into it
+_appearance: Appearance | None = None
 
 
-def _write_style_images(folder: Path) -> dict[str, str]:
+def _write_style_images(folder: Path, t: Theme) -> dict[str, str]:
     """Write the few images the stylesheet needs; Qt style sheets can only draw images from files."""
 
     def canvas(size: int) -> tuple[QImage, QPainter]:
@@ -513,8 +617,8 @@ def _write_style_images(folder: Path) -> dict[str, str]:
     chevron = [(2.5, 4.5), (6.0, 8.0), (9.5, 4.5)]
     tick = [(2.5, 6.5), (5.0, 9.0), (9.5, 3.5)]
     recipes = {
-        "arrow": (Theme.muted, 1.6, chevron),
-        "arrow_disabled": (Theme.disabled, 1.6, chevron),
+        "arrow": (t.muted, 1.6, chevron),
+        "arrow_disabled": (t.disabled, 1.6, chevron),
         "check": ("#ffffff", 1.9, tick),
     }
     paths = {}
@@ -525,152 +629,202 @@ def _write_style_images(folder: Path) -> dict[str, str]:
     return paths
 
 
-def apply_theme(app: QApplication) -> None:
-    global _style_images_dir
-    app.setStyle("Fusion")
+def build_palette(t: Theme) -> QPalette:
     palette = QPalette()
     roles = {
-        QPalette.ColorRole.Window: Theme.bg,
-        QPalette.ColorRole.WindowText: Theme.text,
-        QPalette.ColorRole.Base: Theme.raised,
-        QPalette.ColorRole.AlternateBase: Theme.panel,
-        QPalette.ColorRole.ToolTipBase: Theme.raised,
-        QPalette.ColorRole.ToolTipText: Theme.text,
-        QPalette.ColorRole.Text: Theme.text,
-        QPalette.ColorRole.Button: Theme.raised,
-        QPalette.ColorRole.ButtonText: Theme.text,
-        QPalette.ColorRole.Highlight: Theme.accent,
+        QPalette.ColorRole.Window: t.bg,
+        QPalette.ColorRole.WindowText: t.text,
+        QPalette.ColorRole.Base: t.raised,
+        QPalette.ColorRole.AlternateBase: t.panel,
+        QPalette.ColorRole.ToolTipBase: t.popup,
+        QPalette.ColorRole.ToolTipText: t.text,
+        QPalette.ColorRole.Text: t.text,
+        QPalette.ColorRole.Button: t.raised,
+        QPalette.ColorRole.ButtonText: t.text,
+        QPalette.ColorRole.Highlight: t.accent,
         QPalette.ColorRole.HighlightedText: "#ffffff",
-        QPalette.ColorRole.PlaceholderText: Theme.muted,
-        QPalette.ColorRole.Link: Theme.accent,
+        QPalette.ColorRole.PlaceholderText: t.muted,
+        QPalette.ColorRole.Link: t.link,
+        QPalette.ColorRole.Accent: t.accent,
     }
     for role, color in roles.items():
         palette.setColor(role, QColor(color))
     for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText):
-        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(Theme.disabled))
-    app.setPalette(palette)
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(t.disabled))
+    return palette
+
+
+class Appearance(QObject):
+    """Dark or light, as the system is set, and switches as soon as the system does.
+
+    When the system doesn't say, as on some Linux desktops, the app stays dark.
+    """
+
+    changed = Signal()  # after a switch: for text that carries its colors, such as links
+
+    def __init__(self, app: QApplication) -> None:
+        super().__init__(app)
+        self._app = app
+        self._images_dir = QTemporaryDir()  # must outlive the style sheets that point into it
+        self._images: dict[str, dict[str, str]] = {}
+        self._applied: Theme | None = None
+        app.styleHints().colorSchemeChanged.connect(self.follow)
+        self.follow(app.styleHints().colorScheme())
+
+    def follow(self, scheme: Qt.ColorScheme) -> None:
+        global _theme
+        new = LIGHT if scheme == Qt.ColorScheme.Light else DARK
+        if new is self._applied:
+            return
+        if new.name not in self._images:
+            folder = Path(self._images_dir.path()) / new.name
+            folder.mkdir(exist_ok=True)
+            self._images[new.name] = _write_style_images(folder, new)
+        _theme = self._applied = new
+        self._app.setPalette(build_palette(new))
+        self._app.setStyleSheet(stylesheet(new, self._images[new.name]))
+        self.changed.emit()
+
+
+def apply_theme(app: QApplication) -> Appearance:
+    global _appearance
+    app.setStyle("Fusion")
     if sys.platform == "win32":
         app.setFont(QFont("Segoe UI", 10))
-    _style_images_dir = QTemporaryDir()
-    images = _write_style_images(Path(_style_images_dir.path()))
-    app.setStyleSheet(STYLESHEET + STYLESHEET_IMAGES.format(**images))
+    if _appearance is None:
+        _appearance = Appearance(app)
+    return _appearance
 
 
-T = Theme
-STYLESHEET_IMAGES = """
-QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 28px; border: none; }}
-QComboBox::down-arrow {{ image: url({arrow}); width: 12px; height: 12px; }}
-QComboBox::down-arrow:disabled {{ image: url({arrow_disabled}); }}
-QCheckBox::indicator:checked {{ image: url({check}); }}
-"""
-STYLESHEET = f"""
-QMainWindow, QWidget#central {{ background: {T.bg}; }}
-QFrame#card {{ background: {T.panel}; border: 1px solid {T.border}; border-radius: 12px; }}
-QFrame#card[active="true"] {{ border: 1px solid {T.accent}; }}
+def on_theme_change(slot) -> None:
+    """Call slot after every switch between dark and light."""
+    if _appearance is not None:
+        _appearance.changed.connect(slot)
+
+
+def tint(color: str, alpha: float) -> str:
+    c = QColor(color)
+    return f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha})"
+
+
+def stylesheet(t: Theme, images: dict[str, str]) -> str:
+    return f"""
+QMainWindow, QWidget#central {{ background: {t.bg}; }}
+QFrame#card {{ background: {t.panel}; border: 1px solid {t.border}; border-radius: 12px; }}
+QFrame#card[active="true"] {{ border: 1px solid {t.accent}; }}
 QLabel {{ background: transparent; }}
 QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget, QWidget#settingsBody {{ background: transparent; }}
 QLabel#cardTitle {{ font-size: 13pt; font-weight: 600; }}
-QLabel#fieldLabel {{ color: {T.muted}; font-weight: 600; }}
-QLabel#fieldLabel:disabled, QLabel#hint:disabled {{ color: {T.disabled}; }}
-QLabel#hint, QLabel#count {{ color: {T.muted}; font-size: 9pt; }}
-QLabel#valueLabel {{ color: {T.accent}; font-weight: 600; }}
-QLabel#valueLabel:disabled {{ color: {T.disabled}; }}
+QLabel#fieldLabel {{ color: {t.muted}; font-weight: 600; }}
+QLabel#fieldLabel:disabled, QLabel#hint:disabled {{ color: {t.disabled}; }}
+QLabel#hint, QLabel#count {{ color: {t.muted}; font-size: 9pt; }}
+QLabel#valueLabel {{ color: {t.accent}; font-weight: 600; }}
+QLabel#valueLabel:disabled {{ color: {t.disabled}; }}
 QLabel#statusTitle {{ font-size: 11pt; font-weight: 600; }}
 QLabel#dropTitle {{ font-size: 16pt; font-weight: 600; }}
 QLabel#aboutTitle {{ font-size: 18pt; font-weight: 700; }}
-QTextBrowser {{ background: {T.panel}; border: 1px solid {T.border}; border-radius: 8px; padding: 6px 8px; }}
+QTextBrowser {{ background: {t.panel}; border: 1px solid {t.border}; border-radius: 8px; padding: 6px 8px; }}
 
 QPushButton {{
-    background: {T.raised}; border: 1px solid {T.border}; border-radius: 7px; padding: 6px 14px;
+    background: {t.raised}; border: 1px solid {t.border}; border-radius: 7px; padding: 6px 14px;
 }}
-QPushButton:hover {{ background: #323640; border-color: #464b56; }}
-QPushButton:pressed {{ background: #262930; }}
-QPushButton:disabled {{ color: {T.disabled}; background: #22252a; border-color: #2c2f35; }}
+QPushButton:hover {{ background: {t.raised_hover}; border-color: {t.border_hover}; }}
+QPushButton:pressed {{ background: {t.raised_pressed}; }}
+QPushButton:disabled {{ color: {t.disabled}; background: {t.disabled_bg}; border-color: {t.disabled_border}; }}
 QPushButton#primary {{
-    background: {T.accent}; border: none; color: white; font-size: 11pt; font-weight: 600;
+    background: {t.accent}; border: none; color: white; font-size: 11pt; font-weight: 600;
     padding: 10px 30px; border-radius: 9px;
 }}
-QPushButton#primary:hover {{ background: {T.accent_hover}; }}
-QPushButton#primary[running="true"] {{ background: {T.stop}; }}
-QPushButton#primary[running="true"]:hover {{ background: {T.stop_hover}; }}
-QPushButton#primary:disabled {{ background: #2b3550; color: #8892a6; }}
+QPushButton#primary:hover {{ background: {t.accent_hover}; }}
+QPushButton#primary[running="true"] {{ background: {t.stop}; }}
+QPushButton#primary[running="true"]:hover {{ background: {t.stop_hover}; }}
+QPushButton#primary:disabled {{ background: {t.primary_disabled}; color: {t.primary_disabled_text}; }}
 QPushButton#updateNotice {{
-    background: rgba(79, 140, 255, 0.14); border: 1px solid rgba(79, 140, 255, 0.45); border-radius: 10px;
-    color: {T.accent_hover}; font-size: 9pt; font-weight: 600; padding: 1px 12px;
+    background: {tint(t.accent, 0.14)}; border: 1px solid {tint(t.accent, 0.45)}; border-radius: 10px;
+    color: {t.accent_hover}; font-size: 9pt; font-weight: 600; padding: 1px 12px;
 }}
-QPushButton#updateNotice:hover {{ background: rgba(79, 140, 255, 0.26); border-color: {T.accent}; }}
+QPushButton#updateNotice:hover {{ background: {tint(t.accent, 0.26)}; border-color: {t.accent}; }}
 
 QComboBox, QLineEdit {{
-    background: {T.raised}; border: 1px solid {T.border}; border-radius: 7px; padding: 6px 10px;
+    background: {t.raised}; border: 1px solid {t.border}; border-radius: 7px; padding: 6px 10px;
 }}
-QComboBox:hover, QLineEdit:hover {{ border-color: #4a4f5a; }}
-QComboBox:focus, QLineEdit:focus {{ border-color: {T.accent}; }}
-QComboBox:disabled, QLineEdit:disabled {{ color: {T.disabled}; background: #22252a; border-color: #2c2f35; }}
+QComboBox:hover, QLineEdit:hover {{ border-color: {t.border_hover}; }}
+QComboBox:focus, QLineEdit:focus {{ border-color: {t.accent}; }}
+QComboBox:disabled, QLineEdit:disabled {{ color: {t.disabled}; background: {t.disabled_bg}; border-color: {t.disabled_border}; }}
 QComboBox QAbstractItemView {{
-    background: {T.raised}; border: 1px solid {T.border}; padding: 4px; outline: 0;
-    selection-background-color: {T.accent}; selection-color: white;
+    background: {t.popup}; border: 1px solid {t.border}; padding: 4px; outline: 0;
+    selection-background-color: {t.accent}; selection-color: white;
 }}
+QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 28px; border: none; }}
+QComboBox::down-arrow {{ image: url({images["arrow"]}); width: 12px; height: 12px; }}
+QComboBox::down-arrow:disabled {{ image: url({images["arrow_disabled"]}); }}
 
 QTableView {{
     background: transparent; border: none; outline: 0;
-    selection-background-color: rgba(79, 140, 255, 0.20); selection-color: {T.text};
+    selection-background-color: {tint(t.accent, 0.20)}; selection-color: {t.text};
 }}
-QTableView::item {{ padding: 0 8px; border-bottom: 1px solid #2a2d33; }}
+QTableView::item {{ padding: 0 8px; border-bottom: 1px solid {t.row_line}; }}
 QHeaderView::section {{
-    background: transparent; color: {T.muted}; border: none; border-bottom: 1px solid {T.border};
+    background: transparent; color: {t.muted}; border: none; border-bottom: 1px solid {t.border};
     padding: 6px 8px; font-weight: 600;
 }}
 QTableCornerButton::section {{ background: transparent; border: none; }}
 
-QProgressBar {{ background: {T.track}; border: none; border-radius: 4px; }}
-QProgressBar::chunk {{ background: {T.accent}; border-radius: 4px; }}
+QProgressBar {{ background: {t.track}; border: none; border-radius: 4px; }}
+QProgressBar::chunk {{ background: {t.accent}; border-radius: 4px; }}
 
-QSlider::groove:horizontal {{ height: 6px; background: {T.track}; border-radius: 3px; }}
-QSlider::sub-page:horizontal {{ background: {T.accent}; border-radius: 3px; }}
-QSlider::sub-page:horizontal:disabled {{ background: {T.disabled}; }}
-QSlider::handle:horizontal {{ background: white; width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; }}
-QSlider::handle:horizontal:disabled {{ background: {T.disabled}; }}
+QSlider::groove:horizontal {{ height: 6px; background: {t.track}; border-radius: 3px; }}
+QSlider::sub-page:horizontal {{ background: {t.accent}; border-radius: 3px; }}
+QSlider::sub-page:horizontal:disabled {{ background: {t.disabled}; }}
+QSlider::handle:horizontal {{
+    background: white; border: 1px solid {t.slider_handle_border}; width: 14px; height: 14px; margin: -5px 0;
+    border-radius: 8px;
+}}
+QSlider::handle:horizontal:disabled {{ background: {t.disabled}; border-color: {t.disabled}; }}
 
 QCheckBox, QRadioButton {{ spacing: 9px; background: transparent; }}
-QCheckBox:disabled, QRadioButton:disabled {{ color: {T.disabled}; }}
+QCheckBox:disabled, QRadioButton:disabled {{ color: {t.disabled}; }}
 QCheckBox::indicator, QRadioButton::indicator {{
-    width: 16px; height: 16px; border: 1px solid #5a616d; background: {T.raised};
+    width: 16px; height: 16px; border: 1px solid {t.box_border}; background: {t.raised};
 }}
 QCheckBox::indicator {{ border-radius: 4px; }}
 QRadioButton::indicator {{ border-radius: 9px; }}
-QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {T.accent}; }}
-QCheckBox::indicator:checked {{ background: {T.accent}; border-color: {T.accent}; }}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {t.accent}; }}
+QCheckBox::indicator:checked {{ background: {t.accent}; border-color: {t.accent}; image: url({images["check"]}); }}
 QRadioButton::indicator:checked {{
-    border-color: {T.accent};
+    border-color: {t.accent};
     background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
-                                stop:0 white, stop:0.36 white, stop:0.46 {T.accent}, stop:1 {T.accent});
+                                stop:0 white, stop:0.36 white, stop:0.46 {t.accent}, stop:1 {t.accent});
 }}
-QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ border-color: #3a3e46; background: #22252a; }}
-QCheckBox::indicator:checked:disabled {{ background: {T.disabled}; border-color: {T.disabled}; }}
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+    border-color: {t.box_disabled_border}; background: {t.disabled_bg};
+}}
+QCheckBox::indicator:checked:disabled {{ background: {t.disabled}; border-color: {t.disabled}; }}
 QRadioButton::indicator:checked:disabled {{
-    border-color: {T.disabled};
+    border-color: {t.disabled};
     background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
-                                stop:0 #9aa0aa, stop:0.36 #9aa0aa, stop:0.46 {T.disabled}, stop:1 {T.disabled});
+                                stop:0 {t.box_disabled_dot}, stop:0.36 {t.box_disabled_dot},
+                                stop:0.46 {t.disabled}, stop:1 {t.disabled});
 }}
 
-QFrame#dropZone {{ border: 2px dashed #3b4049; border-radius: 12px; background: #1b1d21; }}
-QFrame#dropZone[active="true"] {{ border-color: {T.accent}; background: #1d2433; }}
+QFrame#dropZone {{ border: 2px dashed {t.drop_border}; border-radius: 12px; background: {t.drop_bg}; }}
+QFrame#dropZone[active="true"] {{ border-color: {t.accent}; background: {t.drop_active_bg}; }}
 
-QMenu {{ background: {T.raised}; border: 1px solid {T.border}; padding: 4px; }}
+QMenu {{ background: {t.popup}; border: 1px solid {t.border}; padding: 4px; }}
 QMenu::item {{ padding: 6px 22px 6px 14px; border-radius: 5px; }}
-QMenu::item:selected {{ background: {T.accent}; color: white; }}
-QMenu::item:disabled {{ color: {T.disabled}; }}
-QMenu::separator {{ height: 1px; background: {T.border}; margin: 4px 6px; }}
-QToolTip {{ background: {T.raised}; color: {T.text}; border: 1px solid {T.border}; padding: 6px; }}
+QMenu::item:selected {{ background: {t.accent}; color: white; }}
+QMenu::item:disabled {{ color: {t.disabled}; }}
+QMenu::separator {{ height: 1px; background: {t.border}; margin: 4px 6px; }}
+QToolTip {{ background: {t.popup}; color: {t.text}; border: 1px solid {t.border}; padding: 6px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: #3a3e47; border-radius: 4px; min-height: 30px; }}
-QScrollBar::handle:vertical:hover {{ background: #4a4f5a; }}
+QScrollBar::handle:vertical {{ background: {t.scroll_handle}; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical:hover {{ background: {t.scroll_handle_hover}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: #3a3e47; border-radius: 4px; min-width: 30px; }}
-QScrollBar::handle:horizontal:hover {{ background: #4a4f5a; }}
+QScrollBar::handle:horizontal {{ background: {t.scroll_handle}; border-radius: 4px; min-width: 30px; }}
+QScrollBar::handle:horizontal:hover {{ background: {t.scroll_handle_hover}; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
 """
@@ -720,9 +874,9 @@ class QueueModel(QAbstractTableModel):
             return self._tooltip(item, column)
         if role == Qt.ItemDataRole.ForegroundRole and column in (self.STATUS_COLUMN, self.RESULT_COLUMN):
             if item.status is Status.DONE and item.output_size is not None and item.output_size > item.size:
-                return QColor(Theme.warning)
+                return QColor(theme().warning)
             color = STATUS_COLORS.get(item.status)
-            return QColor(color) if color else None
+            return QColor(getattr(theme(), color)) if color else None
         if role == Qt.ItemDataRole.UserRole:
             return item
         return None
@@ -807,19 +961,26 @@ class StatusDelegate(QStyledItemDelegate):
         style = option.widget.style() if option.widget else QApplication.style()
         style.drawPrimitive(QStyle.PrimitiveElement.PE_PanelItemViewItem, option, painter, option.widget)
 
+        t = theme()
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         bar = QRectF(option.rect).adjusted(6, 8, -8, -8)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(Theme.track))
+        painter.setBrush(QColor(t.track))
         painter.drawRoundedRect(bar, 5, 5)
+        filled = QRectF(bar)
+        filled.setWidth(max(bar.height(), bar.width() * item.progress) if item.progress else 0.0)
         if item.progress:
-            filled = QRectF(bar)
-            filled.setWidth(max(bar.height(), bar.width() * item.progress))
-            painter.setBrush(QColor(Theme.accent))
+            painter.setBrush(QColor(t.accent))
             painter.drawRoundedRect(filled, 5, 5)
-        painter.setPen(QColor("white"))
-        painter.drawText(bar, Qt.AlignmentFlag.AlignCenter, progress_label(item))
+        # The text is white where it crosses the filled part, and the theme's text color elsewhere.
+        empty = QRectF(bar)
+        empty.setLeft(filled.right())
+        label = progress_label(item)
+        for color, part in ((t.text, empty), ("#ffffff", filled)):
+            painter.setClipRect(part)
+            painter.setPen(QColor(color))
+            painter.drawText(bar, Qt.AlignmentFlag.AlignCenter, label)
         painter.restore()
 
 
@@ -1020,7 +1181,8 @@ def open_url(url: str) -> None:
 
 
 def link(text: str, url: str) -> str:
-    return f'<a href="{url}" style="color: {Theme.accent}; text-decoration: none;">{text}</a>'
+    """A link for rich text. It keeps the theme's color from when it was set: see on_theme_change."""
+    return f'<a href="{url}" style="color: {theme().link}; text-decoration: none;">{text}</a>'
 
 
 class AboutDialog(QDialog):
@@ -1052,10 +1214,10 @@ class AboutDialog(QDialog):
         titles.addLayout(version_row)
         titles.addSpacing(4)
         titles.addWidget(QLabel(TAGLINE))
-        credit = QLabel(f"Made by {AUTHOR}&nbsp; · &nbsp;{link(AUTHOR_SITE, f'https://{AUTHOR_SITE}')}")
-        credit.setTextFormat(Qt.TextFormat.RichText)
-        credit.setOpenExternalLinks(True)
-        titles.addWidget(credit)
+        self.credit = QLabel()
+        self.credit.setTextFormat(Qt.TextFormat.RichText)
+        self.credit.setOpenExternalLinks(True)
+        titles.addWidget(self.credit)
         header.addLayout(titles, 1)
         layout.addLayout(header)
 
@@ -1093,11 +1255,10 @@ class AboutDialog(QDialog):
                 wordWrap=True,
             )
         )
-        text = QTextBrowser()
-        text.setOpenLinks(False)  # relative links point into the repository; open every link in the browser
-        text.anchorClicked.connect(self._open_link)
-        text.setMarkdown(license_markdown())
-        layout.addWidget(text, 1)
+        self.license_text = QTextBrowser()
+        self.license_text.setOpenLinks(False)  # relative links point into the repository; open every link in the browser
+        self.license_text.anchorClicked.connect(self._open_link)
+        layout.addWidget(self.license_text, 1)
 
         buttons = QHBoxLayout()
         if folder := licenses_folder():
@@ -1113,6 +1274,13 @@ class AboutDialog(QDialog):
         layout.addLayout(buttons)
 
         updates.changed.connect(self._show_update_status)
+        on_theme_change(self._show_links)
+        self._show_links()
+
+    def _show_links(self) -> None:
+        """Fill in the texts with links, which take the theme's link color when they're set."""
+        self.credit.setText(f"Made by {AUTHOR}&nbsp; · &nbsp;{link(AUTHOR_SITE, f'https://{AUTHOR_SITE}')}")
+        self.license_text.setMarkdown(license_markdown())
         self._show_update_status()
 
     def _show_update_status(self) -> None:
@@ -1181,6 +1349,8 @@ class MainWindow(QMainWindow):
         self.resize(min(1200, screen.width() - 40), min(780, screen.height() - 40))
         self.setMinimumHeight(520)  # the minimum width comes from the layout, so buttons never get clipped
         self._build_ui()
+        on_theme_change(self._show_theme)
+        self._show_theme()
         self._load_settings()
         self._refresh()
         self.updates.changed.connect(self._show_update_notice)
@@ -1473,12 +1643,17 @@ class MainWindow(QMainWindow):
         footer.setMinimumHeight(self.btn_update.sizeHint().height())  # no jump when it appears
         self.btn_update.hide()
         row.addWidget(self.btn_update)
-        about = QLabel(link(f"About {APP_NAME}", "#about"), objectName="hint")
-        about.setTextFormat(Qt.TextFormat.RichText)
-        about.linkActivated.connect(lambda _: self._show_about())
-        about.setToolTip("Version, license, updates, and how to report a bug (F1).")
-        row.addWidget(about)
+        self.about_link = QLabel(objectName="hint")
+        self.about_link.setTextFormat(Qt.TextFormat.RichText)
+        self.about_link.linkActivated.connect(lambda _: self._show_about())
+        self.about_link.setToolTip("Version, license, updates, and how to report a bug (F1).")
+        row.addWidget(self.about_link)
         return footer
+
+    def _show_theme(self) -> None:
+        """Redo what keeps the colors it was drawn with: the About link, and the queue's status colors."""
+        self.about_link.setText(link(f"About {APP_NAME}", "#about"))
+        self.table.viewport().update()
 
     def _show_about(self) -> None:
         dialog = AboutDialog(self.updates, self)
