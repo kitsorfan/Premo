@@ -9,7 +9,7 @@ All notable changes to Video Space Saver. The format follows [Keep a Changelog](
 - **Replace the originals**, a new choice under **Save to**, shrinks a whole video library in place. Each video, in every subfolder of the folders you add, is swapped for its compressed version. The compressed version must be as long as the original and at least 5% smaller, or the original stays. It keeps the original's name and dates (`clip.avi` becomes `clip.mp4`). The originals go to the Recycle Bin, or the Trash on Linux, unless you untick **Move the originals to the Recycle Bin** to delete them for good.
 - **Skip videos already in H.265 or AV1**, on by default. These are compressed well already, and it means running the same folder again only compresses the new videos.
 - **Keep the computer awake**, next to Start, which you can change while a batch runs. It now works on Linux too, through systemd-inhibit.
-- Camcorder videos (`.mts`, `.m2ts`) and older phones' `.3gp` videos.
+- More camera formats: camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv`, DVD camcorders' `.vob`, and older phones' `.3gp`.
 
 ### Changed
 

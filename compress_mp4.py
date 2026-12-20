@@ -20,9 +20,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Input containers we accept: .mts and .m2ts are what camcorders record (AVCHD), .3gp what older phones do.
+# Input containers we accept. Camcorders record .mts and .m2ts (AVCHD), .mod and .tod (JVC, Panasonic),
+# .dv (MiniDV tapes) and .vob (DVD camcorders); older phones record .3gp.
 SUPPORTED_EXTENSIONS = {
-    ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".mts", ".m2ts", ".3gp",
+    ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".mpg", ".mpeg", ".ts",
+    ".mts", ".m2ts", ".mod", ".tod", ".dv", ".vob", ".3gp",
 }
 
 # Source containers whose audio/subtitle streams can generally be copied straight

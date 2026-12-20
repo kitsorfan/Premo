@@ -6,6 +6,7 @@ Run with:  python -m pytest
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -76,6 +77,39 @@ def test_cli_keeps_the_recording_date_and_place(tmp_path: Path, container: str) 
     banner = subprocess.run([FFMPEG, "-hide_banner", "-i", str(output)], capture_output=True, text=True).stderr.lower()
     assert "2019-07-01t10:00:00" in banner
     assert "+37.9838+023.7275+050.000/" in banner
+
+
+CAMCORDER_CLIPS = {
+    # name: how to make an interlaced clip like the camera's
+    "tape.dv": ["-target", "ntsc-dv"],  # MiniDV: 4:1:1 colour
+    "VTS_01_1.VOB": ["-target", "pal-dvd", "-flags", "+ilme+ildct"],
+    "MOV001.MOD": ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-c:a", "mp2", "-f", "vob"],
+    "MOV002.TOD": ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-c:a", "ac3", "-f", "mpegts"],
+}
+
+
+@pytest.mark.parametrize("name", CAMCORDER_CLIPS)
+def test_cli_reads_camcorder_formats(tmp_path: Path, name: str) -> None:
+    size = "720x480" if name.endswith(".dv") else "720x576"
+    clip = tmp_path / name
+    subprocess.run(
+        [
+            FFMPEG, "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=50:duration=1",
+            "-f", "lavfi", "-i", "sine=duration=1:sample_rate=48000",
+            "-vf", "interlace=scan=bff", *CAMCORDER_CLIPS[name], str(clip),
+        ],
+        check=True,
+    )
+    output = tmp_path / "out.mp4"
+    subprocess.run(
+        [sys.executable, str(ROOT / "compress_mp4.py"), str(clip), "-o", str(output), "--container", "mp4"],
+        check=True,
+    )
+
+    video = re.search(r"Video: .*", subprocess.run([FFMPEG, "-hide_banner", "-i", str(output)], capture_output=True, text=True).stderr)
+    assert video is not None
+    assert "hevc" in video[0]
 
 
 def test_desktop_app_starts() -> None:
