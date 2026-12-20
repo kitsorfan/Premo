@@ -1,4 +1,4 @@
-"""Dark and light: the app follows the system's setting, switches with it, and stays easy to read in both.
+"""Dark and light: the app follows the system's setting or the user's choice, and stays easy to read in both.
 
 Run with:  python -m pytest
 """
@@ -31,20 +31,29 @@ def system():
     app_module.apply_theme(qapp)
     hints = qapp.styleHints()
     yield hints.colorSchemeChanged.emit
+    app_module.choose_theme("system")
     hints.colorSchemeChanged.emit(hints.colorScheme())  # back to what the system really says
+
+
+def new_window() -> app_module.MainWindow:
+    return app_module.MainWindow(compress_mp4.resolve_ffmpeg_binary(), [])
+
+
+def close(win: app_module.MainWindow) -> None:
+    win.closing.set()
+    win.scanner.shutdown(wait=True)
+    win.pool.shutdown(wait=True)
+    win.deleteLater()
+    QApplication.processEvents()
 
 
 @pytest.fixture
 def window(system, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     settings_file = str(tmp_path / "settings.ini")  # never the real settings
     monkeypatch.setattr(app_module, "QSettings", lambda *_: QSettings(settings_file, QSettings.Format.IniFormat))
-    win = app_module.MainWindow(compress_mp4.resolve_ffmpeg_binary(), [])
+    win = new_window()
     yield win
-    win.closing.set()
-    win.scanner.shutdown(wait=True)
-    win.pool.shutdown(wait=True)
-    win.deleteLater()
-    QApplication.processEvents()
+    close(win)
 
 
 @pytest.mark.parametrize(
@@ -60,6 +69,51 @@ def test_follows_the_system(system, scheme: Qt.ColorScheme, expected: Theme) -> 
     assert app_module.theme() is expected
     assert qapp.palette().color(QPalette.ColorRole.Window) == QColor(expected.bg)
     assert f"QFrame#card {{ background: {expected.panel};" in qapp.styleSheet()
+
+
+def test_a_chosen_theme_stays_whatever_the_system_does(system) -> None:
+    system(Qt.ColorScheme.Light)
+    app_module.choose_theme("dark")
+    assert app_module.theme() is DARK
+
+    system(Qt.ColorScheme.Dark)
+    system(Qt.ColorScheme.Light)
+    assert app_module.theme() is DARK
+
+    app_module.choose_theme("system")
+    assert app_module.theme() is LIGHT
+
+
+def test_the_theme_menu(window, system) -> None:
+    system(Qt.ColorScheme.Dark)
+    assert window.btn_theme.text() == "Theme: System"
+    assert window.theme_actions["system"].isChecked()
+
+    window.theme_actions["light"].trigger()
+
+    assert app_module.theme() is LIGHT
+    assert window.btn_theme.text() == "Theme: Light"
+    assert window.theme_actions["light"].isChecked() and not window.theme_actions["system"].isChecked()
+    assert LIGHT.link in window.about_link.text()
+
+
+def test_remembers_the_theme(window, system) -> None:
+    system(Qt.ColorScheme.Dark)
+    window.theme_actions["light"].trigger()
+    window._save_settings()  # as when the app closes
+    app_module.choose_theme("system")
+
+    again = new_window()  # as at the next start
+    try:
+        assert app_module.theme() is LIGHT
+        assert again.btn_theme.text() == "Theme: Light"
+    finally:
+        close(again)
+
+    window.settings.setValue("theme", "purple")  # a setting this version doesn't know
+    window._load_settings()
+    assert window.theme_choice == "system"
+    assert app_module.theme() is DARK
 
 
 def test_open_windows_switch_with_the_system(window, system) -> None:

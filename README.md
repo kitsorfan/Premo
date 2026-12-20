@@ -31,7 +31,7 @@ Free and open source, for Windows and Linux.
 - **Fast on NVIDIA graphics cards.** Encodes with NVENC when there is a GeForce or RTX card, and with the CPU (x265) otherwise. If the card can't handle a video, that video is redone on the CPU.
 - **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
 - **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs.
-- **Light or dark, like your system.** It follows your system's setting, and switches when you change it.
+- **Light or dark, like your system.** It follows your system's setting, and switches when you change it. Or pick **Light** or **Dark** under **Theme**, at the bottom of the window.
 - **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
 - **Tells you when there's a new version.** Once a day it asks GitHub for the newest version's number, and nothing else. You can turn this off.
 - **Nothing else to install.** FFmpeg is included, and the Windows installer needs no admin rights.

@@ -45,6 +45,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QColor,
     QDesktopServices,
     QFont,
@@ -183,6 +184,13 @@ AUTO_CHECK_TIP = (
     "Once a day, ask GitHub for the newest version's number, and show a button\n"
     "at the bottom of the window when there's a newer one. Nothing else is sent."
 )
+# (label, value kept in the settings, color scheme to ask Qt for, tooltip)
+THEME_CHOICES = [
+    ("System", "system", Qt.ColorScheme.Unknown, "Light or dark, as your system is set, and switches when it does."),
+    ("Light", "light", Qt.ColorScheme.Light, "Always light, whatever the system's setting."),
+    ("Dark", "dark", Qt.ColorScheme.Dark, "Always dark, whatever the system's setting."),
+]
+THEME_SCHEMES = {value: scheme for _, value, scheme, _ in THEME_CHOICES}
 KEEP_NAME_HINTS = {  # see video_files.SAME_FORMAT
     "mp4": "MP4, MOV and M4V files keep their names",
     "mkv": "MKV files keep their names",
@@ -655,9 +663,9 @@ def build_palette(t: Theme) -> QPalette:
 
 
 class Appearance(QObject):
-    """Dark or light, as the system is set, and switches as soon as the system does.
+    """Light or dark, as chosen: see THEME_CHOICES. "System" switches as soon as the system does.
 
-    When the system doesn't say, as on some Linux desktops, the app stays dark.
+    When the system doesn't say, as on some Linux desktops, "System" is dark.
     """
 
     changed = Signal()  # after a switch: for text that carries its colors, such as links
@@ -668,11 +676,27 @@ class Appearance(QObject):
         self._images_dir = QTemporaryDir()  # must outlive the style sheets that point into it
         self._images: dict[str, dict[str, str]] = {}
         self._applied: Theme | None = None
-        app.styleHints().colorSchemeChanged.connect(self.follow)
-        self.follow(app.styleHints().colorScheme())
+        self.choice = "system"
+        hints = app.styleHints()
+        self._scheme = hints.colorScheme()  # what Qt reports: the system's, or the one choose() asked it for
+        hints.colorSchemeChanged.connect(self._scheme_changed)
+        self._apply()
 
-    def follow(self, scheme: Qt.ColorScheme) -> None:
+    def choose(self, choice: str) -> None:
+        """Use one of THEME_CHOICES, by its value."""
+        self.choice = choice
+        # Ask Qt too, where it can (as on Windows), so that the title bar matches. Asking it for
+        # Unknown, for "System", brings back the system's own: colorSchemeChanged reports it.
+        self._app.styleHints().setColorScheme(THEME_SCHEMES[choice])
+        self._apply()
+
+    def _scheme_changed(self, scheme: Qt.ColorScheme) -> None:
+        self._scheme = scheme
+        self._apply()
+
+    def _apply(self) -> None:
         global _theme
+        scheme = self._scheme if self.choice == "system" else THEME_SCHEMES[self.choice]
         new = LIGHT if scheme == Qt.ColorScheme.Light else DARK
         if new is self._applied:
             return
@@ -700,6 +724,12 @@ def on_theme_change(slot) -> None:
     """Call slot after every switch between dark and light."""
     if _appearance is not None:
         _appearance.changed.connect(slot)
+
+
+def choose_theme(choice: str) -> None:
+    """Use one of THEME_CHOICES, by its value."""
+    if _appearance is not None:
+        _appearance.choose(choice)
 
 
 def tint(color: str, alpha: float) -> str:
@@ -744,6 +774,14 @@ QPushButton#updateNotice {{
     color: {t.accent_hover}; font-size: 9pt; font-weight: 600; padding: 1px 12px;
 }}
 QPushButton#updateNotice:hover {{ background: {tint(t.accent, 0.26)}; border-color: {t.accent}; }}
+QPushButton#footerButton {{
+    background: transparent; border: none; color: {t.muted}; font-size: 9pt; padding: 1px 18px 1px 4px;
+}}
+QPushButton#footerButton:hover, QPushButton#footerButton:open {{ color: {t.text}; }}
+QPushButton#footerButton::menu-indicator {{
+    image: url({images["arrow"]}); subcontrol-origin: padding; subcontrol-position: center right;
+    width: 12px; height: 12px;
+}}
 
 QComboBox, QLineEdit {{
     background: {t.raised}; border: 1px solid {t.border}; border-radius: 7px; padding: 6px 10px;
@@ -1342,6 +1380,7 @@ class MainWindow(QMainWindow):
         self.job_settings: JobSettings | None = None
         self.claimed_outputs: set[str] = set()
         self.last_output_dir: Path | None = None
+        self.theme_choice = "system"  # one of THEME_CHOICES' values
 
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
@@ -1643,12 +1682,35 @@ class MainWindow(QMainWindow):
         footer.setMinimumHeight(self.btn_update.sizeHint().height())  # no jump when it appears
         self.btn_update.hide()
         row.addWidget(self.btn_update)
+        self.btn_theme = QPushButton(objectName="footerButton")
+        self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_theme.setToolTip("Light or dark. System follows your computer's setting.")
+        menu = QMenu(self.btn_theme)
+        menu.setToolTipsVisible(True)
+        choices = QActionGroup(menu)  # one at a time
+        self.theme_actions: dict[str, QAction] = {}
+        for label, value, _, tip in THEME_CHOICES:
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda _=False, value=value: self._choose_theme(value))
+            choices.addAction(action)
+            self.theme_actions[value] = action
+        self.btn_theme.setMenu(menu)
+        row.addWidget(self.btn_theme)
         self.about_link = QLabel(objectName="hint")
         self.about_link.setTextFormat(Qt.TextFormat.RichText)
         self.about_link.linkActivated.connect(lambda _: self._show_about())
         self.about_link.setToolTip("Version, license, updates, and how to report a bug (F1).")
         row.addWidget(self.about_link)
         return footer
+
+    def _choose_theme(self, choice: str) -> None:
+        self.theme_choice = choice
+        choose_theme(choice)
+        self.theme_actions[choice].setChecked(True)
+        label = next(label for label, value, *_ in THEME_CHOICES if value == choice)
+        self.btn_theme.setText(f"Theme: {label}")
 
     def _show_theme(self) -> None:
         """Redo what keeps the colors it was drawn with: the About link, and the queue's status colors."""
@@ -1702,6 +1764,8 @@ class MainWindow(QMainWindow):
         self.chk_skip_compact.setChecked(s.value("skip_compact", True, type=bool))
         self.chk_surround.setChecked(s.value("keep_surround", False, type=bool))
         self.chk_awake.setChecked(self.chk_awake.isEnabled() and s.value("keep_awake", True, type=bool))
+        theme = str(s.value("theme", "system"))
+        self._choose_theme(theme if theme in THEME_SCHEMES else "system")
         geometry = s.value("geometry")
         if geometry:
             self.restoreGeometry(geometry)
@@ -1727,6 +1791,7 @@ class MainWindow(QMainWindow):
         s.setValue("keep_surround", self.chk_surround.isChecked())
         if self.chk_awake.isEnabled():
             s.setValue("keep_awake", self.chk_awake.isChecked())
+        s.setValue("theme", self.theme_choice)
         s.setValue("geometry", self.saveGeometry())
 
     def _update_quality_label(self) -> None:
