@@ -98,7 +98,7 @@ from update_check import Updates
 from video_files import COMPACT_CODECS, TRASH_NAME, Outcome, Verdict
 
 APP_NAME = "Video Space Saver"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 APP_ID = "kitsorfan.VideoSpaceSaver"  # Windows taskbar grouping
 DESKTOP_ID = "video-space-saver"  # Linux .desktop file name, which ties the window to its menu entry and icon
 SETTINGS_ORG, SETTINGS_APP = "kitsorfan", "VideoSpaceSaver"
