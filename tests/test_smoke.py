@@ -89,7 +89,7 @@ CAMCORDER_CLIPS = {
 
 
 @pytest.mark.parametrize("name", CAMCORDER_CLIPS)
-def test_cli_reads_camcorder_formats(tmp_path: Path, name: str) -> None:
+def test_cli_makes_progressive_4_2_0_video_from_camcorder_formats(tmp_path: Path, name: str) -> None:
     size = "720x480" if name.endswith(".dv") else "720x576"
     clip = tmp_path / name
     subprocess.run(
@@ -109,7 +109,8 @@ def test_cli_reads_camcorder_formats(tmp_path: Path, name: str) -> None:
 
     video = re.search(r"Video: .*", subprocess.run([FFMPEG, "-hide_banner", "-i", str(output)], capture_output=True, text=True).stderr)
     assert video is not None
-    assert "hevc" in video[0]
+    assert "hevc (Main)" in video[0]  # not Rext, which many players can't decode
+    assert "yuv420p" in video[0] and "progressive" in video[0]
 
 
 def test_desktop_app_starts() -> None:

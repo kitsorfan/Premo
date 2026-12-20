@@ -27,6 +27,14 @@ SUPPORTED_EXTENSIONS = {
     ".mts", ".m2ts", ".mod", ".tod", ".dv", ".vob", ".3gp",
 }
 
+# Camcorders, DV tapes and DVDs record interlaced video. Interlaced H.265 plays badly on most phones
+# and TVs, and comes out bigger, so frames marked interlaced are deinterlaced, at the same frame rate.
+# Every other frame passes straight through.
+DEINTERLACE_FILTER = "bwdif=mode=send_frame:deint=interlaced"
+# 4:2:0 colour, which every player handles: x265 would keep 4:2:2, or turn NTSC DV's 4:1:1 into 4:2:2,
+# and many phones and TVs can't play that. (The GPU encoders get 4:2:0 from their -pix_fmt.)
+X265_PIXEL_FORMATS = "format=yuv420p|yuvj420p|yuv420p10le"
+
 # Source containers whose audio/subtitle streams can generally be copied straight
 # into an MP4 container. For everything else we re-encode audio and drop subtitles.
 MP4_COMPATIBLE_EXTENSIONS = {".mp4", ".m4v", ".mov"}
@@ -352,6 +360,10 @@ def build_ffmpeg_cmd(
         # Write every metadata tag, not only the ones iTunes knows: phones keep the place a video
         # was recorded, and the camera model, in tags like com.apple.quicktime.location.ISO6709.
         cmd.extend(["-movflags", "+use_metadata_tags"])
+    video_filter = DEINTERLACE_FILTER
+    if video_encoder == "libx265":
+        video_filter += f",{X265_PIXEL_FORMATS}"
+    cmd.extend(["-vf", video_filter])
 
     if container == "mkv":
         # MKV holds virtually any codec, so keep the original audio and subtitle

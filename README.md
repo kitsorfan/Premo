@@ -30,7 +30,7 @@ Free and open source, for Windows and Linux.
 - **Runs for days if it has to.** It keeps the computer awake until it's done, and an interrupted run never leaves a half-written video behind. It skips videos that are already H.265 or AV1, so running the same folder again only does the new ones.
 - **Fast on NVIDIA graphics cards.** Encodes with NVENC when there is a GeForce or RTX card, and with the CPU (x265) otherwise. If the card can't handle a video, that video is redone on the CPU.
 - **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
-- **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`.
+- **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs.
 - **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
 - **Nothing else to install.** FFmpeg is included, and the Windows installer needs no admin rights.
 - **A command-line tool too**, with the same encoder, for scripts and batch jobs.

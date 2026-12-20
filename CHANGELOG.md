@@ -21,6 +21,8 @@ All notable changes to Video Space Saver. The format follows [Keep a Changelog](
 ### Fixed
 
 - Compressed videos lost the date they were recorded. MP4s from phones also lost where they were recorded and the camera model.
+- Interlaced video, from camcorders, DV tapes and DVDs, came out as interlaced H.265, which most phones and TVs play badly. It's now deinterlaced, and the files are about 25% smaller.
+- On the CPU, videos with 4:2:2 or 4:1:1 colour (professional cameras, NTSC DV) became 4:2:2 H.265, which many phones and TVs can't play. They now get 4:2:0 colour, like everything else.
 
 ## [1.1.0] - 2026-12-15
 
