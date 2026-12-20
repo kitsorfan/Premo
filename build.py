@@ -92,7 +92,7 @@ VIDEO_MIME_TYPES = [
     "video/mp2t",
 ]
 # Python packages whose license files go out with the app. imageio-ffmpeg supplies the FFmpeg binary.
-LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "pyinstaller", "imageio-ffmpeg")
+LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "pyinstaller", "imageio-ffmpeg", "cryptography", "cffi")
 
 
 # ---------------------------------------------------------------- tools and assets

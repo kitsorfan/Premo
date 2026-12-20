@@ -2,6 +2,19 @@
 
 All notable changes to Video Space Saver. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Updating from inside the app starts with this version: download it once yourself, and later versions install with a click.
+
+### Added
+
+- **Updates from inside the app.** Click **Update available**, read what's new, and choose **Update and restart**. The app downloads the new version, checks it, installs it and opens again. This works with the Windows installer, the AppImage and the .deb, which asks for your password first. The portable zip, and copies installed with pipx or run from source, still open the new version's page to download it yourself.
+- Releases include `SHA256SUMS.txt.sig`, a signature of their checksums. The app installs an update only if the signature comes from Video Space Saver's own releases and the download matches its checksum.
+
+### Changed
+
+- In the About window, **Version … is available** opens the update window, in copies that can update themselves.
+
 ## [1.4.1] - 2026-12-21
 
 ### Added
@@ -80,6 +93,7 @@ The first public release.
 - Linux: an AppImage for any distribution, and a .deb package for Ubuntu, Debian and their relatives.
 - FFmpeg is included in every download.
 
+[Unreleased]: https://github.com/kitsorfan/VideoSpaceSaver/compare/v1.4.1...HEAD
 [1.4.1]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.4.1
 [1.4.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.4.0
 [1.3.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.3.0

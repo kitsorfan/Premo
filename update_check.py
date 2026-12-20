@@ -1,6 +1,7 @@
 """Find out whether a newer Video Space Saver has been released, by asking GitHub about once a day.
 
-Only the newest release's version number is fetched. Nothing about the computer or its videos is sent.
+Only the newest release's version number and notes are fetched. Nothing about the computer or its
+videos is sent. update_install installs a newer version, when asked to.
 """
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
@@ -30,6 +31,7 @@ NEWEST_KEY = "newest_version"  # the newest version GitHub knew of then
 @dataclass(frozen=True)
 class Release:
     version: str  # such as "1.3.0"
+    notes: str = field(default="", compare=False)  # what's new, in Markdown: empty when only the version is known
 
     @property
     def url(self) -> str:
@@ -61,7 +63,8 @@ def parse_release(payload: bytes) -> Release:
     key = version_key(tag) if isinstance(tag, str) else None
     if key is None or data.get("draft") or data.get("prerelease"):
         raise ValueError(f"GitHub's latest release, {tag!r}, isn't a version number.")
-    return Release(".".join(map(str, key)))
+    notes = data.get("body")
+    return Release(".".join(map(str, key)), notes if isinstance(notes, str) else "")
 
 
 class UpdateChecker(QObject):

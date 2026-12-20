@@ -44,7 +44,7 @@ video-space-saver = "video_compressor_app:main"
 compress-video = "compress_mp4:main"
 
 [tool.setuptools]
-py-modules = ["compress_mp4", "encode_job", "update_check", "video_compressor_app", "video_files"]
+py-modules = ["compress_mp4", "encode_job", "update_check", "update_install", "update_signing", "video_compressor_app", "video_files"]
 
 [tool.setuptools.dynamic]
 version = { attr = "video_compressor_app.APP_VERSION" }

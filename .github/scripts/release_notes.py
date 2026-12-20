@@ -29,5 +29,5 @@ FFmpeg is included, so there's nothing else to install.
 > [!NOTE]
 > The Windows downloads aren't code-signed, so Windows may say **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
 
-`SHA256SUMS.txt` lists the checksum of every file."""
+`SHA256SUMS.txt` lists the checksum of every file, and `SHA256SUMS.txt.sig` signs it: the app checks both before it installs an update."""
 )

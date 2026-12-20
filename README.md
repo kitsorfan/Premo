@@ -33,7 +33,7 @@ Free and open source, for Windows and Linux.
 - **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs.
 - **Light or dark, like your system.** It follows your system's setting, and switches when you change it. Or pick **Light** or **Dark** under **Theme**, at the bottom of the window.
 - **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
-- **Tells you when there's a new version.** Once a day it asks GitHub for the newest version's number, and nothing else. You can turn this off.
+- **Updates itself.** Once a day it asks GitHub whether there's a newer version. If there is, it shows what's new, and installs it with a click once it has checked the download's signature. You can turn the daily check off.
 - **Nothing else to install.** FFmpeg is included, and the Windows installer needs no admin rights.
 - **A command-line tool too**, with the same encoder, for scripts and batch jobs.
 
@@ -46,7 +46,7 @@ Free and open source, for Windows and Linux.
 | **Ubuntu, Debian, Linux Mint, Pop!_OS** | [VideoSpaceSaver-amd64.deb](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-amd64.deb) | `sudo apt install ./VideoSpaceSaver-amd64.deb` |
 | **Any Linux** (Fedora, Arch, openSUSE, ...) | [VideoSpaceSaver-x86_64.AppImage](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-x86_64.AppImage) | Make it executable, then run it. |
 
-Every release lists SHA-256 checksums in `SHA256SUMS.txt`. Older versions are on the [releases page](https://github.com/kitsorfan/VideoSpaceSaver/releases).
+Every release lists SHA-256 checksums in `SHA256SUMS.txt`, signed in `SHA256SUMS.txt.sig`. Older versions are on the [releases page](https://github.com/kitsorfan/VideoSpaceSaver/releases).
 
 ### Windows
 
@@ -102,7 +102,9 @@ Double-click a video in the queue to play it, or to find its compressed copy onc
 
 Press **F1**, or click **About Video Space Saver** at the bottom right, for the version and license, to check for updates, and to report a bug.
 
-When a new version is out, an **Update available** button appears next to it. Click it to see what's new and download it. To stop the daily check, untick **Check for updates automatically** in the About window.
+When a new version is out, an **Update available** button appears next to it. Click it to see what's new, then **Update and restart**: the app downloads the new version, installs it and opens again. If you installed the .deb, it asks for your password first. To stop the daily check, untick **Check for updates automatically** in the About window.
+
+Before it installs anything, the app checks that the download matches the release's checksums, and that the checksums are signed by Video Space Saver's own releases. If either check fails, nothing is installed. The portable zip, and copies installed with pipx or run from source, can't update themselves: for those, the button opens the new version's page.
 
 ### Shrink a whole folder in place
 
@@ -184,7 +186,7 @@ You can pass videos or folders as arguments to queue them at start-up. On Linux,
 .venv/bin/python -m pytest
 ```
 
-The tests encode generated clips with the command-line tool and with the app, in a folder tree of its own, including replacing the originals. They also check each way that replacing a file can go wrong, and the update checks, against a stand-in for GitHub.
+The tests encode generated clips with the command-line tool and with the app, in a folder tree of its own, including replacing the originals. They also check each way that replacing a file can go wrong, and the update checks and in-app updates against a stand-in for GitHub, including downloads that are damaged or wrongly signed.
 
 ### Build the packages
 
@@ -205,6 +207,8 @@ On Linux it makes `dist/VideoSpaceSaver/VideoSpaceSaver`, plus the .deb package 
 
 The [Release workflow](.github/workflows/release.yml) builds every package on Windows and Linux and checks that each one starts. It installs the .deb on Ubuntu 22.04, 24.04 and 26.04, then publishes the release with its notes and checksums. To try the packages without publishing, run the workflow by hand from the **Actions** tab.
 
+The workflow signs the checksums with the Ed25519 private key in the repository's `UPDATE_SIGNING_KEY` secret (base64, 32 bytes). Its public key is in `UPDATE_KEYS`, in `update_signing.py`, and the apps already out there only trust the keys listed there. To change keys, first release a version that lists both the old key and the new one.
+
 ### Project layout
 
 | File | Purpose |
@@ -213,6 +217,8 @@ The [Release workflow](.github/workflows/release.yml) builds every package on Wi
 | `compress_mp4.py` | The command-line tool, and the encoding settings the app uses. |
 | `encode_job.py` | Probing files, detecting the GPU and running FFmpeg with progress, for the app. |
 | `update_check.py` | Asking GitHub, once a day, whether there's a newer version. |
+| `update_install.py` | Downloading a newer version, checking it, and installing it from inside the app. |
+| `update_signing.py` | The key that release checksums are signed with, and checking their signature. |
 | `video_files.py` | Finding the videos in folder trees, and putting compressed videos in place, or in place of their originals. |
 | `build.py` | Builds the app with PyInstaller, then the Windows installer or the Linux packages. |
 | `installer.iss` | The Inno Setup script for the Windows installer. |

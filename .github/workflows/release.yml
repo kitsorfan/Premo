@@ -62,6 +62,20 @@ jobs:
           $p = Start-Process $exe -ArgumentList --self-test -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "The installed app's self-test failed with exit code $($p.ExitCode)" }
 
+      - name: Check an update from inside the app opens the app again
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          # Over the copy installed above, with the options update_install.restart_command gives it.
+          # WaitForExit waits for Setup alone: -Wait would also wait for the app it opens.
+          $p = Start-Process dist\VideoSpaceSaver-Setup.exe -ArgumentList /SILENT, /SUPPRESSMSGBOXES, /NORESTART, /CLOSEAPPLICATIONS, /CURRENTUSER, /RELAUNCH=1 -PassThru
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 5
+          $app = Get-Process VideoSpaceSaver -ErrorAction SilentlyContinue
+          if (-not $app) { throw "Setup didn't open the app again after updating it" }
+          $app | Stop-Process -Force
+
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -161,6 +175,17 @@ jobs:
       - name: Write checksums
         working-directory: assets
         run: sha256sum -- * > SHA256SUMS.txt
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Sign the checksums, so the app can check its updates
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          python -m pip install --quiet cryptography
+          python .github/scripts/sign_checksums.py "${{ github.ref_name }}" assets
 
       - name: Write release notes
         run: python3 .github/scripts/release_notes.py "${{ github.ref_name }}" > notes.md

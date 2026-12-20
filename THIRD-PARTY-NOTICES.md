@@ -41,3 +41,17 @@ Supplies the FFmpeg program above, and finds FFmpeg when Video Space Saver runs 
 
 - Copyright © imageio contributors.
 - Licensed under the **BSD 2-Clause License** (`imageio-ffmpeg-LICENSE`).
+
+## cryptography, with OpenSSL
+
+Checks the signature of an update before the app installs it.
+
+- cryptography: Copyright © individual contributors. Licensed under **either the Apache License, version 2.0, or the BSD 3-Clause License** (`cryptography-LICENSE`, `cryptography-LICENSE.APACHE` and `cryptography-LICENSE.BSD`).
+- cryptography contains a copy of OpenSSL: Copyright © The OpenSSL Project Authors. Licensed under the **Apache License, version 2.0** (the same text as `cryptography-LICENSE.APACHE`). Source code: <https://www.openssl.org/source/>.
+- Source code of cryptography: <https://github.com/pyca/cryptography>.
+
+## cffi
+
+cryptography uses its C library interface, `_cffi_backend`.
+
+- Licensed under the **MIT No Attribution License** (`cffi-LICENSE`).

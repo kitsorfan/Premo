@@ -24,7 +24,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlencode
@@ -40,6 +40,7 @@ from PySide6.QtCore import (
     Qt,
     QTemporaryDir,
     QThread,
+    QTimer,
     QUrl,
     Signal,
 )
@@ -92,9 +93,12 @@ from PySide6.QtWidgets import (
 )
 
 import compress_mp4
+import update_install
+import update_signing
 import video_files
 from encode_job import NO_WINDOW, EncodeJob, MediaInfo, NvencSupport, Progress, detect_nvenc, probe
 from update_check import Updates
+from update_install import Install, UpdateDownload
 from video_files import COMPACT_CODECS, TRASH_NAME, Outcome, Verdict
 
 APP_NAME = "Video Space Saver"
@@ -181,7 +185,7 @@ KEEP_AWAKE_TIP = (
     "so a big batch can run overnight, or for days. The screen can still turn off."
 )
 AUTO_CHECK_TIP = (
-    "Once a day, ask GitHub for the newest version's number, and show a button\n"
+    "Once a day, ask GitHub which version is the newest, and show a button\n"
     "at the bottom of the window when there's a newer one. Nothing else is sent."
 )
 # (label, value kept in the settings, color scheme to ask Qt for, tooltip)
@@ -748,6 +752,7 @@ QLabel#cardTitle {{ font-size: 13pt; font-weight: 600; }}
 QLabel#fieldLabel {{ color: {t.muted}; font-weight: 600; }}
 QLabel#fieldLabel:disabled, QLabel#hint:disabled {{ color: {t.disabled}; }}
 QLabel#hint, QLabel#count {{ color: {t.muted}; font-size: 9pt; }}
+QLabel#hint[error="true"] {{ color: {t.danger}; }}
 QLabel#valueLabel {{ color: {t.accent}; font-weight: 600; }}
 QLabel#valueLabel:disabled {{ color: {t.disabled}; }}
 QLabel#statusTitle {{ font-size: 11pt; font-weight: 600; }}
@@ -1224,9 +1229,11 @@ def link(text: str, url: str) -> str:
 
 
 class AboutDialog(QDialog):
-    def __init__(self, updates: Updates, parent: QWidget | None = None) -> None:
+    def __init__(self, updates: Updates, parent: QWidget | None = None, in_app_updates: bool = False) -> None:
         super().__init__(parent)
         self.updates = updates
+        self.in_app_updates = in_app_updates  # whether this copy can install a newer version itself
+        self.update_requested = False  # closed to install the newer version: see MainWindow._show_about
         self.setWindowTitle(f"About {APP_NAME}")
         self.resize(600, 640)
         layout = QVBoxLayout(self)
@@ -1246,7 +1253,7 @@ class AboutDialog(QDialog):
         version_row.addWidget(QLabel(f"Version {APP_VERSION}", objectName="hint"))
         self.update_status = QLabel(objectName="hint")
         self.update_status.setTextFormat(Qt.TextFormat.RichText)
-        self.update_status.linkActivated.connect(open_url)
+        self.update_status.linkActivated.connect(self._on_update_link)
         version_row.addWidget(self.update_status)
         version_row.addStretch()
         titles.addLayout(version_row)
@@ -1329,7 +1336,11 @@ class AboutDialog(QDialog):
             text = "Checking for updates…"
         elif updates.release is not None:
             text = link(f"Version {updates.release.version} is available", updates.release.url)
-            tip = "Open its page on GitHub, with what's new and the downloads."
+            tip = (
+                "See what's new, and install it."
+                if self.in_app_updates
+                else "Open its page on GitHub, with what's new and the downloads."
+            )
         elif updates.error:
             text = "Couldn't check for updates"
             tip = updates.error
@@ -1340,10 +1351,200 @@ class AboutDialog(QDialog):
         self.update_status.setText(f"&nbsp; · &nbsp;{text}" if text else "")
         self.update_status.setToolTip(tip)
 
+    def _on_update_link(self, url: str) -> None:
+        if self.in_app_updates:
+            self.update_requested = True
+            self.accept()
+        else:
+            open_url(url)
+
     def _open_link(self, url: QUrl) -> None:
         if url.isRelative():
             url = QUrl(f"{REPO_URL}/blob/main/{url.toString()}")
         QDesktopServices.openUrl(url)
+
+
+# ---------------------------------------------------------------- updating
+
+
+@dataclass(frozen=True)
+class StagedUpdate:
+    """A newer version, downloaded and checked, waiting for the app to restart."""
+
+    version: str
+    path: Path  # the download
+    prepared: bool = False  # update_install.install_now has run: only the restart is left
+
+
+INSTALL_HINTS = {  # how each kind of install updates itself: see update_install
+    "setup": "Video Space Saver closes, installs version {version}, and opens again.",
+    "appimage": "Your AppImage is replaced with version {version}, and the app opens again.",
+    "deb": "Video Space Saver closes and asks for your password to install version {version}, then opens again.",
+}
+CHECKED_HINT = "The download is only installed if it's signed by Video Space Saver's own releases."
+
+
+def release_notes_markdown(notes: str) -> str:
+    """A release's notes, without the download table at their end, and with headings to fit a small window."""
+    notes = notes.split("\n## Download", 1)[0].strip()
+    return re.sub(r"^(#+) ", lambda m: "#" * min(6, len(m.group(1)) + 2) + " ", notes, flags=re.MULTILINE)
+
+
+class UpdateDialog(QDialog):
+    """Shows what's new in the newer version, then downloads it, checks it, and hands it over (ready)."""
+
+    ready = Signal(object)  # StagedUpdate
+
+    def __init__(self, updates: Updates, install: Install, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.updates = updates
+        self.install = install
+        self.release = updates.release
+        self.download: UpdateDownload | None = None
+        self.asked_for_notes = False
+        self.setWindowTitle(f"Update {APP_NAME}")
+        self.resize(560, 520)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(10)
+
+        header = QHBoxLayout()
+        header.setSpacing(16)
+        icon = QLabel()
+        icon.setPixmap(app_icon().pixmap(64, 64))
+        header.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        self.title = QLabel(objectName="cardTitle")
+        titles.addWidget(self.title)
+        titles.addWidget(QLabel(f"You have version {APP_VERSION}.", objectName="hint"))
+        titles.addStretch()
+        header.addLayout(titles, 1)
+        layout.addLayout(header)
+
+        layout.addSpacing(4)
+        layout.addWidget(QLabel("What's new", objectName="fieldLabel"))
+        self.notes = QTextBrowser()
+        self.notes.setOpenLinks(False)
+        self.notes.anchorClicked.connect(lambda url: open_url(url.toString()))
+        layout.addWidget(self.notes, 1)
+
+        self.status = QLabel(objectName="hint", wordWrap=True)
+        layout.addWidget(self.status)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.progress.hide()
+        layout.addWidget(self.progress)
+
+        buttons = QHBoxLayout()
+        self.btn_page = QPushButton("See it on GitHub")
+        self.btn_page.setToolTip("Open this version's page on GitHub, with what's new and the downloads.")
+        self.btn_page.clicked.connect(lambda: self.release and open_url(self.release.url))
+        buttons.addWidget(self.btn_page)
+        buttons.addStretch()
+        self.btn_later = QPushButton("Later")
+        self.btn_later.clicked.connect(self.reject)
+        buttons.addWidget(self.btn_later)
+        self.btn_update = QPushButton("Update and restart")
+        self.btn_update.setDefault(True)
+        self.btn_update.clicked.connect(self._start)
+        buttons.addWidget(self.btn_update)
+        for button in (self.btn_page, self.btn_later, self.btn_update):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addLayout(buttons)
+
+        updates.changed.connect(self._show_release)
+        on_theme_change(self._show_release)  # its links carry their color
+        self._show_release()
+        self._show_status(self._hint())
+
+    def _hint(self) -> str:
+        version = self.release.version if self.release else ""
+        return f"{INSTALL_HINTS[self.install.kind].format(version=version)} {CHECKED_HINT}"
+
+    def _show_release(self) -> None:
+        if self.download is None:  # never switch versions in the middle of a download
+            self.release = self.updates.release
+        release = self.release
+        self.btn_update.setVisible(release is not None)
+        self.btn_page.setVisible(release is not None)
+        if release is None:
+            self.title.setText("You have the newest version")
+            self.notes.clear()
+            return
+        self.title.setText(f"Version {release.version} is available")
+        if release.notes:
+            self.notes.setMarkdown(release_notes_markdown(release.notes))
+        elif not self.asked_for_notes and not self.updates.checking:
+            self.asked_for_notes = True
+            self.updates.check()  # an earlier run only kept the version number: this gets the notes
+        elif self.updates.checking:
+            self.notes.setMarkdown("*Getting the list of changes…*")
+        else:
+            self.notes.setMarkdown(f"See [what's new in version {release.version}]({release.url}) on GitHub.")
+
+    def _show_status(self, text: str, error: bool = False) -> None:
+        self.status.setText(text)
+        self.status.setProperty("error", error)
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+
+    def _start(self) -> None:
+        release = self.release
+        if release is None:
+            return
+        update_install.clean_downloads()
+        self.download = UpdateDownload(
+            release.version,
+            self.install.asset,
+            update_install.download_folder(),
+            f"VideoSpaceSaver/{APP_VERSION}",
+            self,
+        )
+        self.download.progress.connect(self._on_progress)
+        self.download.ready.connect(self._on_ready)
+        self.download.failed.connect(self._on_failed)
+        self.btn_update.setEnabled(False)
+        self.btn_update.setText("Downloading…")
+        self.btn_later.setText("Cancel")
+        self._show_status(f"Downloading version {release.version}…")
+        self.progress.setRange(0, 0)  # busy, until the size is known
+        self.progress.show()
+        self.download.start()
+
+    def _on_progress(self, received: int, total: int) -> None:
+        if total > 0 and self.release is not None:
+            self.progress.setRange(0, total)
+            self.progress.setValue(received)
+            self._show_status(f"Downloading version {self.release.version}…  {human_size(received)} of {human_size(total)}")
+
+    def _drop_download(self) -> None:
+        if self.download is not None:
+            self.download.deleteLater()  # once it has finished telling us
+            self.download = None
+
+    def _on_ready(self, path: Path) -> None:
+        assert self.release is not None
+        staged = StagedUpdate(self.release.version, path)
+        self._drop_download()
+        self._show_status("Downloaded and checked.")
+        self.accept()
+        self.ready.emit(staged)
+
+    def _on_failed(self, reason: str) -> None:
+        self._drop_download()
+        self.progress.hide()
+        self._show_status(f"The update wasn't installed. {reason}", error=True)
+        self.btn_update.setEnabled(True)
+        self.btn_update.setText("Try again")
+        self.btn_later.setText("Later")
+
+    def reject(self) -> None:  # Later, Cancel, Esc or the window's close button
+        if self.download is not None:
+            self.download.cancel()
+            self._drop_download()
+        super().reject()
 
 
 # ---------------------------------------------------------------- main window
@@ -1368,6 +1569,10 @@ class MainWindow(QMainWindow):
         self.scan_found = self.scan_added = 0
         self.sleep_blocker = SleepBlocker()
         self.updates = Updates(APP_VERSION, self.settings, parent=self)  # main() starts its checks
+        self.install: Install | None = update_install.this_install()  # None: this copy can't update itself
+        self.staged_update: StagedUpdate | None = None
+        self.update_dialog: UpdateDialog | None = None
+        self.restart_command: list[str] | None = None  # started once the window has closed, to finish an update
 
         self.nvenc: NvencSupport | None = None  # None until the start-up check reports
         self.running = False
@@ -1678,7 +1883,7 @@ class MainWindow(QMainWindow):
         row.addStretch()
         self.btn_update = QPushButton(objectName="updateNotice")
         self.btn_update.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_update.clicked.connect(lambda: open_url(self.updates.release.url))
+        self.btn_update.clicked.connect(self._on_update_clicked)
         footer.setMinimumHeight(self.btn_update.sizeHint().height())  # no jump when it appears
         self.btn_update.hide()
         row.addWidget(self.btn_update)
@@ -1718,20 +1923,79 @@ class MainWindow(QMainWindow):
         self.table.viewport().update()
 
     def _show_about(self) -> None:
-        dialog = AboutDialog(self.updates, self)
+        dialog = AboutDialog(self.updates, self, in_app_updates=self.install is not None)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.exec()
+        if dialog.update_requested:
+            self._on_update_clicked()
+
+    # ------------------------------------------------------------ updating
+
+    def _ready_update(self) -> StagedUpdate | None:
+        """The downloaded update, if it's still the newest version."""
+        staged, release = self.staged_update, self.updates.release
+        return staged if staged is not None and release is not None and staged.version == release.version else None
 
     def _show_update_notice(self) -> None:
-        """The update button, while there's a newer version and automatic checks are on."""
-        release = self.updates.release
-        self.btn_update.setVisible(release is not None and self.updates.enabled)
-        if release is not None:
+        """The update button: while there's a newer version and automatic checks are on, or once it's downloaded."""
+        release, staged = self.updates.release, self._ready_update()
+        self.btn_update.setVisible(release is not None and (self.updates.enabled or staged is not None))
+        if staged is not None:
+            self.btn_update.setText(f"Restart to update to version {staged.version}")
+            self.btn_update.setToolTip(f"Version {staged.version} is downloaded and checked. Restart to install it.")
+        elif release is not None:
             self.btn_update.setText(f"Update available: version {release.version}")
             self.btn_update.setToolTip(
-                f"You have version {APP_VERSION}. Open version {release.version}'s page on GitHub,\n"
+                f"You have version {APP_VERSION}. See what's new in version {release.version}, and install it."
+                if self.install is not None
+                else f"You have version {APP_VERSION}. Open version {release.version}'s page on GitHub,\n"
                 "with what's new and the downloads."
             )
+
+    def _on_update_clicked(self) -> None:
+        release = self.updates.release
+        if release is None:
+            return
+        if self._ready_update() is not None:
+            self._restart_to_update()
+        elif self.install is None:  # the portable zip, pipx or source: updated by hand
+            open_url(release.url)
+        else:
+            dialog = self.update_dialog = UpdateDialog(self.updates, self.install, self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.ready.connect(self._on_update_ready)
+            dialog.open()
+
+    def _on_update_ready(self, staged: StagedUpdate) -> None:
+        self.staged_update = staged
+        self._show_update_notice()
+        QTimer.singleShot(0, self._restart_to_update)  # once the update window has closed
+
+    def _restart_to_update(self) -> None:
+        """Close, and let the downloaded version take this one's place: see update_install."""
+        staged, install = self._ready_update(), self.install
+        if staged is None or install is None:
+            return
+        try:
+            if not staged.prepared:
+                if not staged.path.is_file():
+                    raise FileNotFoundError(f"The download isn't there anymore: {staged.path}")
+                update_install.install_now(install, staged.path)
+                self.staged_update = staged = replace(staged, prepared=True)
+            command = update_install.restart_command(install, staged.path, os.environ)
+        except OSError as exc:
+            self.staged_update = None
+            self._show_update_notice()
+            QMessageBox.warning(
+                self,
+                APP_NAME,
+                f"Version {staged.version} couldn't be installed:\n\n{exc}\n\n"
+                "Click the update button to try again, or download it from GitHub.",
+            )
+            return
+        self.restart_command = command
+        if not self.close():  # the user would rather let the queue finish
+            self.restart_command = None
 
     # ------------------------------------------------------------ settings
 
@@ -2478,10 +2742,14 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self.running:
+            staged = self._ready_update() if self.restart_command else None
             answer = QMessageBox.question(
                 self,
                 APP_NAME,
-                "A video is still being compressed.\n\nStop and quit? The unfinished file will be deleted.",
+                f"A video is still being compressed.\n\nStop it, and restart with version {staged.version}? "
+                "The unfinished file will be deleted."
+                if staged
+                else "A video is still being compressed.\n\nStop and quit? The unfinished file will be deleted.",
             )
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
@@ -2498,6 +2766,12 @@ class MainWindow(QMainWindow):
         self.closing.set()
         self.scanner.shutdown(wait=False, cancel_futures=True)
         self.pool.shutdown(wait=False, cancel_futures=True)
+        if self.restart_command:
+            self.settings.sync()  # before the next version reads them
+            try:
+                update_install.start_detached(self.restart_command, host_environment())
+            except OSError as exc:
+                QMessageBox.warning(self, APP_NAME, f"The update couldn't be started:\n\n{exc}")
         event.accept()
 
 
@@ -2525,6 +2799,7 @@ def main() -> int:
     apply_theme(app)
     app.setWindowIcon(app_icon())
     sys.excepthook = _show_unexpected_error
+    update_install.clean_downloads()
 
     try:
         ffmpeg = compress_mp4.resolve_ffmpeg_binary()
@@ -2542,17 +2817,23 @@ def main() -> int:
 
 
 def self_test(ffmpeg: str) -> int:
-    """Build the main window and the About window, check that HTTPS works for update checks, and run the
-    bundled FFmpeg, then quit: proves a packaged build works."""
+    """Build the main window and the About window, check that HTTPS works for update checks and that
+    update signatures can be checked, and run the bundled FFmpeg, then quit: proves a packaged build works."""
     window = MainWindow(ffmpeg, [])
     AboutDialog(window.updates, window)
     QApplication.processEvents()
     window.pool.shutdown(wait=True)
     tls = QSslSocket.activeBackend() if QSslSocket.supportsSsl() else None
+    signatures = update_signing.available()  # a packaged build needs it to update itself
+    packaged = getattr(sys, "frozen", False)
     result = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True, creationflags=NO_WINDOW)
     first_line = (result.stdout.splitlines() or ["no output"])[0]
-    print(f"{APP_NAME} {APP_VERSION}: window OK; HTTPS: {tls or 'missing'}; FFmpeg at {ffmpeg}: {first_line}", flush=True)
-    return result.returncode or (0 if tls else 1)
+    print(
+        f"{APP_NAME} {APP_VERSION}: window OK; HTTPS: {tls or 'missing'}; "
+        f"update signatures: {'OK' if signatures else 'missing'}; FFmpeg at {ffmpeg}: {first_line}",
+        flush=True,
+    )
+    return result.returncode or (0 if tls and (signatures or not packaged) else 1)
 
 
 if __name__ == "__main__":
