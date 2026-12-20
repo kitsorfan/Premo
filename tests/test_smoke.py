@@ -53,6 +53,31 @@ def test_cli_makes_a_smaller_hevc_copy(clip: Path, tmp_path: Path, container: st
     assert output.stat().st_size < clip.stat().st_size
 
 
+@pytest.mark.parametrize("container", ["mp4", "mkv"])
+def test_cli_keeps_the_recording_date_and_place(tmp_path: Path, container: str) -> None:
+    phone_video = tmp_path / "phone.mkv"
+    subprocess.run(
+        [
+            FFMPEG, "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=1",
+            "-c:v", "libx264",
+            "-metadata", "creation_time=2019-07-01T10:00:00Z",
+            "-metadata", "com.apple.quicktime.location.ISO6709=+37.9838+023.7275+050.000/",
+            str(phone_video),
+        ],
+        check=True,
+    )
+    output = tmp_path / f"out.{container}"
+    subprocess.run(
+        [sys.executable, str(ROOT / "compress_mp4.py"), str(phone_video), "-o", str(output), "--container", container],
+        check=True,
+    )
+
+    banner = subprocess.run([FFMPEG, "-hide_banner", "-i", str(output)], capture_output=True, text=True).stderr.lower()
+    assert "2019-07-01t10:00:00" in banner
+    assert "+37.9838+023.7275+050.000/" in banner
+
+
 def test_desktop_app_starts() -> None:
     result = subprocess.run(
         [sys.executable, str(ROOT / "video_compressor_app.py"), "--self-test"],

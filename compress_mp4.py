@@ -333,7 +333,21 @@ def build_ffmpeg_cmd(
         "0:v",
         "-map",
         "0:a?",
+        # Keep the metadata, the recording date included: ffmpeg drops that unless told to keep it.
+        # The source's file-type brands would only be stale in the new file.
+        "-map_metadata",
+        "0",
+        "-metadata",
+        "major_brand=",
+        "-metadata",
+        "minor_version=",
+        "-metadata",
+        "compatible_brands=",
     ]
+    if container == "mp4":
+        # Write every metadata tag, not only the ones iTunes knows: phones keep the place a video
+        # was recorded, and the camera model, in tags like com.apple.quicktime.location.ISO6709.
+        cmd.extend(["-movflags", "+use_metadata_tags"])
 
     if container == "mkv":
         # MKV holds virtually any codec, so keep the original audio and subtitle
