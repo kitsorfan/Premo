@@ -20,8 +20,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Input containers we accept. Output is always .mp4 regardless of input.
-SUPPORTED_EXTENSIONS = {".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".mpg", ".mpeg", ".ts"}
+# Input containers we accept: .mts and .m2ts are what camcorders record (AVCHD), .3gp what older phones do.
+SUPPORTED_EXTENSIONS = {
+    ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".mts", ".m2ts", ".3gp",
+}
 
 # Source containers whose audio/subtitle streams can generally be copied straight
 # into an MP4 container. For everything else we re-encode audio and drop subtitles.
