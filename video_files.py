@@ -1,0 +1,347 @@
+"""Find the videos in a folder tree, and put compressed videos in place safely.
+
+A compressed video is written to a ".compressing" file next to where it belongs, and only takes its
+real name once it is complete, so a crash or power cut never leaves a half-written video behind
+under a real name.
+
+When replacing originals, the compressed video is checked first, and there is always at least one
+complete copy of every video: the compressed file is only thrown away while the original is still
+there, and the original is only removed once the compressed file can take its place.
+
+Nothing here depends on Qt, so it can be reused or tested on its own.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import sys
+import time
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Callable, Iterator
+
+from encode_job import MediaInfo
+
+PARTIAL_TAG = ".compressing"  # clip.compressing.mp4 is clip.mp4 while it is being written
+
+# Folders that never hold videos to compress: the Recycle Bin, Windows' restore points, and the
+# thumbnails a Synology NAS keeps next to every video. Hidden folders are left out as well.
+SKIPPED_FOLDERS = {"$recycle.bin", "system volume information", "@eadir"}
+
+# Original extensions that stay as they are when the original is replaced in this container.
+# An MOV or M4V file is an MP4 file in all but name.
+SAME_FORMAT = {"mp4": {".mp4", ".m4v", ".mov"}, "mkv": {".mkv"}}
+
+# Replacing an original costs a little quality, so it must save at least this much space.
+MIN_SAVING = 0.05
+
+# Codecs a video can already be in for compressing it again to be pointless: the app's own output.
+COMPACT_CODECS = {"hevc": "H.265", "av1": "AV1"}
+
+TRASH_NAME = "Recycle Bin" if sys.platform == "win32" else "Trash"
+
+# A file that was just closed, or a video shown in a preview pane, can be locked for a moment on Windows.
+RETRIES = 3
+RETRY_DELAY = 1.0  # seconds
+
+_HIDDEN_OR_SYSTEM = 0x2 | 0x4  # FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
+
+
+# ---------------------------------------------------------------- finding videos
+
+
+def is_video_name(name: str, extensions: set[str]) -> bool:
+    """Whether a file name is a video to compress: not a macOS "._" side file or an unfinished copy."""
+    stem, ext = os.path.splitext(name)
+    return ext.lower() in extensions and not name.startswith("._") and not stem.lower().endswith(PARTIAL_TAG)
+
+
+def _skip_folder(entry: os.DirEntry) -> bool:
+    name = entry.name
+    if name.startswith((".", "$")) or name.lower() in SKIPPED_FOLDERS:
+        return True
+    if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
+        return True  # it is somewhere else, which may be inside the same tree
+    attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    return bool(attributes & _HIDDEN_OR_SYSTEM)
+
+
+def find_videos(
+    folder: Path, extensions: set[str], stop: Callable[[], bool] = lambda: False
+) -> Iterator[tuple[Path, int]]:
+    """Yield (path, size in bytes) for each video in folder and its subfolders, one folder at a time.
+
+    Leaves out hidden and system folders, links, and the files is_video_name rejects. Folders that
+    can't be read are passed over. Checks stop() before each folder, and ends early when it is true.
+    """
+    pending = [str(folder)]
+    while pending and not stop():
+        current = pending.pop()
+        try:
+            with os.scandir(current) as listing:
+                entries = sorted(listing, key=lambda e: e.name.casefold())
+        except OSError:
+            continue
+        subfolders = []
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if not _skip_folder(entry):
+                        subfolders.append(entry.path)
+                elif entry.is_file(follow_symlinks=False) and is_video_name(entry.name, extensions):
+                    yield Path(entry.path), entry.stat(follow_symlinks=False).st_size
+            except OSError:
+                continue
+        pending.extend(reversed(subfolders))  # depth first, in name order
+
+
+# ---------------------------------------------------------------- names
+
+
+def partial_path(target: Path, container: str) -> Path:
+    """Where the compressed video for target is written until it is complete."""
+    return target.with_name(f"{target.stem}{PARTIAL_TAG}.{container}")
+
+
+def replacement_path(original: Path, container: str) -> Path:
+    """The name a compressed video takes when it replaces original: the same name where possible
+    (GOPR0001.MP4 stays GOPR0001.MP4), else the same with the container's extension (clip.avi
+    becomes clip.mp4)."""
+    if original.suffix.lower() in SAME_FORMAT[container]:
+        return original
+    return original.with_suffix(f".{container}")
+
+
+def same_file_name(a: Path, b: Path) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+# ---------------------------------------------------------------- putting files in place
+
+
+class Verdict(Enum):
+    SAVED = "saved"  # the compressed video is in place
+    KEPT = "kept"  # replacing: the original stays, as compressing it saved too little
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class Outcome:
+    verdict: Verdict
+    path: Path | None = None  # SAVED: where the compressed video is
+    reason: str = ""  # KEPT or FAILED: a few words for the queue
+    details: str = ""  # anything else to know, for a tooltip
+
+
+def check_copy(original: MediaInfo, copy: MediaInfo) -> str:
+    """What is wrong with a compressed video, compared with its original, or "" if nothing is."""
+    if copy.codec is None:
+        return "Couldn't find any video in the compressed file."
+    if not original.duration:
+        return "Couldn't read how long the original is, so there's no telling whether the compressed video is complete."
+    if not copy.duration:
+        return "Couldn't read how long the compressed video is."
+    if abs(copy.duration - original.duration) > max(1.0, original.duration * 0.01):
+        return (
+            f"The compressed video is {copy.duration:.1f} seconds long, "
+            f"but the original is {original.duration:.1f} seconds."
+        )
+    if original.width and original.height and copy.width and copy.height:
+        if {copy.width, copy.height} != {original.width, original.height}:
+            return (
+                f"The compressed video is {copy.width} × {copy.height}, "
+                f"but the original is {original.width} × {original.height}."
+            )
+    return ""
+
+
+def save_copy(partial: Path, output: Path) -> Outcome:
+    """Give a finished compressed video its real name, next to an original that stays as it is."""
+    try:
+        _retry(lambda: os.replace(partial, output))
+    except OSError as exc:
+        remove_quietly(partial)
+        return Outcome(Verdict.FAILED, reason="Couldn't save the compressed video", details=str(exc))
+    return Outcome(Verdict.SAVED, output)
+
+
+def replace_original(
+    original: Path,
+    partial: Path,
+    final: Path,
+    original_info: MediaInfo,
+    copy_info: MediaInfo,
+    trash: Callable[[Path], bool] | None,
+) -> Outcome:
+    """Put the finished compressed video partial in place of original, under the name final.
+
+    The compressed video must look complete (see check_copy) and be at least MIN_SAVING smaller,
+    or the original is kept. It gets the original's dates. trash moves a file to the Recycle Bin
+    and says whether it did; with None, the original is deleted for good.
+    """
+    try:
+        before = original.stat()
+        copy_size = partial.stat().st_size
+    except OSError as exc:
+        return _keep_original(original, partial, Verdict.FAILED, "Couldn't read the files", str(exc))
+
+    problem = check_copy(original_info, copy_info)
+    if problem:
+        return _keep_original(
+            original, partial, Verdict.FAILED, "Didn't check out; original kept", f"{problem} The original was kept."
+        )
+
+    saving = 1 - copy_size / before.st_size if before.st_size else 0.0
+    if saving < MIN_SAVING:
+        reason = f"Would save only {saving:.0%}" if saving > 0 else "Wasn't any smaller"
+        return _keep_original(
+            original,
+            partial,
+            Verdict.KEPT,
+            reason,
+            f"Compressing saved less than {MIN_SAVING:.0%}, so the original was kept as it was.",
+        )
+
+    same_name = same_file_name(final, original)
+    if not same_name and final.exists():
+        return _keep_original(
+            original,
+            partial,
+            Verdict.FAILED,
+            f"{final.name} already exists",
+            f"There's already a different file named {final.name} here, so the original was kept.",
+        )
+
+    keep_dates(before, partial)
+
+    if trash is not None:
+        if _retry_trash(trash, original):
+            note = f"The original is in the {TRASH_NAME}."
+        elif original.exists():
+            return _keep_original(
+                original, partial, Verdict.FAILED, f"Couldn't move the original to the {TRASH_NAME}", "The original was kept."
+            )
+        else:  # Windows deletes files too big for the Recycle Bin instead
+            note = f"The original was deleted, as it couldn't go to the {TRASH_NAME}."
+        try:
+            _retry(lambda: os.replace(partial, final))
+        except OSError as exc:
+            # The original is gone: whatever happens, this file must stay.
+            return Outcome(
+                Verdict.FAILED,
+                reason="Couldn't rename the compressed video",
+                details=f"{note} The compressed video is still at {partial}.\n\n{exc}",
+            )
+        return Outcome(Verdict.SAVED, final, details=note)
+
+    if same_name:
+        try:
+            _retry(lambda: os.replace(partial, final))  # one step: either file is always there
+        except OSError as exc:
+            return _keep_original(
+                original, partial, Verdict.FAILED, "Couldn't replace the original", f"Is it open in another program?\n\n{exc}"
+            )
+        return Outcome(Verdict.SAVED, final, details="The original was deleted.")
+
+    try:
+        _retry(lambda: os.replace(partial, final))
+    except OSError as exc:
+        return _keep_original(original, partial, Verdict.FAILED, "Couldn't save the compressed video", str(exc))
+    try:
+        _retry(original.unlink)
+    except OSError as exc:
+        if original.exists():  # undo, so nothing changed
+            remove_quietly(final)
+        return Outcome(
+            Verdict.FAILED,
+            reason="Couldn't delete the original",
+            details=f"Is it open in another program, or read-only? The original was kept.\n\n{exc}",
+        )
+    return Outcome(Verdict.SAVED, final, details=f"The original, {original.name}, was deleted.")
+
+
+def _keep_original(original: Path, partial: Path, verdict: Verdict, reason: str, details: str) -> Outcome:
+    """Throw the compressed video away, as long as the original is still there."""
+    if original.exists():
+        remove_quietly(partial)
+    else:
+        details += f"\n\nThe original isn't there anymore, so the compressed video was left at {partial}."
+    return Outcome(verdict, reason=reason, details=details)
+
+
+def _retry(action: Callable[[], object]) -> None:
+    for attempt in range(RETRIES):
+        try:
+            action()
+            return
+        except PermissionError:
+            if attempt == RETRIES - 1:
+                raise
+            time.sleep(RETRY_DELAY)
+
+
+def _retry_trash(trash: Callable[[Path], bool], path: Path) -> bool:
+    for attempt in range(RETRIES):
+        if trash(path):
+            return True
+        if not path.exists() or attempt == RETRIES - 1:
+            return False
+        time.sleep(RETRY_DELAY)
+    return False
+
+
+def remove_quietly(path: Path | None) -> None:
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- dates
+
+
+def keep_dates(original: os.stat_result, target: Path) -> None:
+    """Give target the original's modified and accessed dates, its creation date on Windows,
+    and its permissions elsewhere. Best effort: a file system that refuses keeps its own."""
+    try:
+        os.utime(target, ns=(original.st_atime_ns, original.st_mtime_ns))
+    except OSError:
+        pass
+    if sys.platform == "win32":
+        created = getattr(original, "st_birthtime_ns", None) or original.st_ctime_ns
+        _set_creation_time(target, created)
+    else:
+        try:
+            os.chmod(target, stat.S_IMODE(original.st_mode))
+        except OSError:
+            pass
+
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateFileW.restype = wintypes.HANDLE
+    _kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    _kernel32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME), wintypes.LPVOID, wintypes.LPVOID]
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _INVALID_HANDLE = wintypes.HANDLE(-1).value
+
+    def _set_creation_time(path: Path, ns: int) -> None:
+        file_write_attributes, share_all, open_existing = 0x100, 0x7, 3
+        handle = _kernel32.CreateFileW(str(path), file_write_attributes, share_all, None, open_existing, 0, None)
+        if handle in (None, _INVALID_HANDLE):
+            return
+        try:
+            ticks = ns // 100 + 116444736000000000  # 100 ns steps since 1601
+            filetime = wintypes.FILETIME(ticks & 0xFFFFFFFF, ticks >> 32)
+            _kernel32.SetFileTime(handle, ctypes.byref(filetime), None, None)
+        finally:
+            _kernel32.CloseHandle(handle)

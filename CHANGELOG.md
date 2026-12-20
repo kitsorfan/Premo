@@ -2,6 +2,26 @@
 
 All notable changes to Video Space Saver. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Replace the originals**, a new choice under **Save to**, shrinks a whole video library in place. Each video, in every subfolder of the folders you add, is swapped for its compressed version. The compressed version must be as long as the original and at least 5% smaller, or the original stays. It keeps the original's name and dates (`clip.avi` becomes `clip.mp4`). The originals go to the Recycle Bin, or the Trash on Linux, unless you untick **Move the originals to the Recycle Bin** to delete them for good.
+- **Skip videos already in H.265 or AV1**, on by default. These are compressed well already, and it means running the same folder again only compresses the new videos.
+- **Keep the computer awake**, next to Start, which you can change while a batch runs. It now works on Linux too, through systemd-inhibit.
+- Camcorder videos (`.mts`, `.m2ts`) and older phones' `.3gp` videos.
+
+### Changed
+
+- Folders are searched in the background, so huge folder trees no longer freeze the window. The queue fills as videos are found, and you can press Start before the search ends. The Recycle Bin, hidden and system folders, and macOS `._` files are left out.
+- The queue shows each video's subfolder within the folder you added.
+- A video being compressed is written as `name.compressing.mp4`, and only takes its real name once it's complete. A crash or power cut no longer leaves a half-written video that a later run would skip as done.
+- Time left counts in days for very long batches.
+
+### Fixed
+
+- Compressed videos lost the date they were recorded. MP4s from phones also lost where they were recorded and the camera model.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added
@@ -36,5 +56,6 @@ The first public release.
 - Linux: an AppImage for any distribution, and a .deb package for Ubuntu, Debian and their relatives.
 - FFmpeg is included in every download.
 
+[Unreleased]: https://github.com/kitsorfan/VideoSpaceSaver/compare/v1.1.0...HEAD
 [1.1.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.1.0
 [1.0.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.0.0

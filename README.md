@@ -24,10 +24,13 @@ Free and open source, for Windows and Linux.
 
 - **Drag and drop.** Drop videos or whole folders onto the window, subfolders included. On Windows you can also right-click videos and use **Send to**; on Linux, **Open With**.
 - **Looks the same, takes less space.** Five quality levels, calibrated with VMAF. The default, **Balanced**, is hard to tell from the original in normal viewing.
+- **Shrink a whole video library in place.** Add the folder that holds years of camera and phone videos, and choose **Replace the originals**. Each video, in every subfolder, is swapped for its smaller version. See [Shrink a whole folder in place](#shrink-a-whole-folder-in-place).
+- **Or keep your originals.** By default, each copy is saved next to its original as `name_smaller.mp4`, or in a folder you choose, with the subfolders mirrored.
+- **Keeps the recording date and place.** Videos keep the date they were recorded and, from phones, where and on which camera.
+- **Runs for days if it has to.** It keeps the computer awake until it's done, and an interrupted run never leaves a half-written video behind. It skips videos that are already H.265 or AV1, so running the same folder again only does the new ones.
 - **Fast on NVIDIA graphics cards.** Encodes with NVENC when there is a GeForce or RTX card, and with the CPU (x265) otherwise. If the card can't handle a video, that video is redone on the CPU.
 - **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
-- **Your originals stay untouched.** Each copy is saved next to its original as `name_smaller.mp4`, or in a folder you choose, with the subfolders mirrored.
-- **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`.
+- **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg`, `.ts`, camcorders' `.mts` and `.m2ts`, and older phones' `.3gp`.
 - **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
 - **Nothing else to install.** FFmpeg is included, and the Windows installer needs no admin rights.
 - **A command-line tool too**, with the same encoder, for scripts and batch jobs.
@@ -97,6 +100,23 @@ Double-click a video in the queue to play it, or to find its compressed copy onc
 
 Press **F1**, or click **About Video Space Saver** at the bottom right, for the version and license, and to report a bug.
 
+### Shrink a whole folder in place
+
+For years of videos from cameras and phones, spread over many folders:
+
+1. Click **Add folder** and pick the top folder. The app searches every subfolder and lists each video it finds. You can press **Start** before the search ends; the rest join the queue as they're found.
+2. Under **Save to**, choose **Replace the originals**.
+3. Press **Start**, and confirm.
+
+Each video is compressed next to its original as `name.compressing.mp4`, then checked: it must be as long as the original, and at least 5% smaller. Only then does it take the original's place, with the original's name and dates. MP4, MOV and M4V files keep their names; other formats get the new extension, so `clip.avi` becomes `clip.mp4`. A video that wouldn't shrink by 5% stays as it is.
+
+The originals go to the Recycle Bin (the Trash, on Linux), so you can get one back until you empty it. To free the space right away instead, untick **Move the originals to the Recycle Bin**, and they're deleted for good.
+
+A big library can take days. Leave **Keep the computer awake** ticked, and the computer won't go to sleep until the queue is finished; the screen can still turn off. If the run is interrupted anyway, add the same folder again: videos that are already done are in H.265, so they're skipped. Photos and other files are never touched.
+
+> [!TIP]
+> Try a small folder first, and check a few videos, before you start on the whole library.
+
 ### Which settings should I pick?
 
 | Quality | What it's for |
@@ -160,7 +180,7 @@ You can pass videos or folders as arguments to queue them at start-up. On Linux,
 .venv/bin/python -m pytest
 ```
 
-The tests encode a generated clip with the command-line tool and check that the app starts.
+The tests encode generated clips with the command-line tool and with the app, in a folder tree of its own, including replacing the originals. They also check each way that replacing a file can go wrong.
 
 ### Build the packages
 
@@ -188,6 +208,7 @@ The [Release workflow](.github/workflows/release.yml) builds every package on Wi
 | `video_compressor_app.py` | The desktop app (PySide6). |
 | `compress_mp4.py` | The command-line tool, and the encoding settings the app uses. |
 | `encode_job.py` | Probing files, detecting the GPU and running FFmpeg with progress, for the app. |
+| `video_files.py` | Finding the videos in folder trees, and putting compressed videos in place, or in place of their originals. |
 | `build.py` | Builds the app with PyInstaller, then the Windows installer or the Linux packages. |
 | `installer.iss` | The Inno Setup script for the Windows installer. |
 | `tests/` | End-to-end tests. |
