@@ -54,6 +54,27 @@ def test_cli_makes_a_smaller_hevc_copy(clip: Path, tmp_path: Path, container: st
     assert output.stat().st_size < clip.stat().st_size
 
 
+def test_cli_takes_greek_and_french_names_with_its_output_in_a_file(clip: Path, tmp_path: Path) -> None:
+    folder = tmp_path / "Διακοπές été"
+    folder.mkdir()
+    named = folder / "Αθήνα, à Noël.avi"
+    named.write_bytes(clip.read_bytes())
+    output = folder / "Αθήνα, à Noël.mp4"
+    # Western Windows' own code page, which has the French letters but not the Greek ones.
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "compress_mp4.py"), str(named), "-o", str(output)],
+        capture_output=True,
+        env=env,
+    )
+
+    assert result.returncode == 0, result.stderr.decode("cp1252", "replace")
+    assert probe(FFMPEG, output).codec == "hevc"
+    log = result.stdout.decode("cp1252")
+    assert "\\u0391\\u03b8\\u03ae\\u03bd\\u03b1, à Noël.mp4" in log
+    assert "Successful: 1/1" in log
+
+
 @pytest.mark.parametrize("container", ["mp4", "mkv"])
 def test_cli_keeps_the_recording_date_and_place(tmp_path: Path, container: str) -> None:
     phone_video = tmp_path / "phone.mkv"
@@ -74,7 +95,7 @@ def test_cli_keeps_the_recording_date_and_place(tmp_path: Path, container: str) 
         check=True,
     )
 
-    banner = subprocess.run([FFMPEG, "-hide_banner", "-i", str(output)], capture_output=True, text=True).stderr.lower()
+    banner = subprocess.run([FFMPEG, "-hide_banner", "-i", str(output)], capture_output=True, encoding="utf-8").stderr.lower()
     assert "2019-07-01t10:00:00" in banner
     assert "+37.9838+023.7275+050.000/" in banner
 
@@ -107,7 +128,7 @@ def test_cli_makes_progressive_4_2_0_video_from_camcorder_formats(tmp_path: Path
         check=True,
     )
 
-    video = re.search(r"Video: .*", subprocess.run([FFMPEG, "-hide_banner", "-i", str(output)], capture_output=True, text=True).stderr)
+    video = re.search(r"Video: .*", subprocess.run([FFMPEG, "-hide_banner", "-i", str(output)], capture_output=True, encoding="utf-8").stderr)
     assert video is not None
     assert "hevc (Main)" in video[0]  # not Rext, which many players can't decode
     assert "yuv420p" in video[0] and "progressive" in video[0]

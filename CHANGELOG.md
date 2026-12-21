@@ -2,6 +2,12 @@
 
 All notable changes to Video Space Saver. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The command-line tool no longer stops when its output goes to a file or another program and a file name has letters that output can't hold, such as Greek letters on a Western copy of Windows. Those letters are written as `\u` codes instead.
+
 ## [1.7.0] - 2026-12-21
 
 ### Added
@@ -121,6 +127,7 @@ The first public release.
 - Linux: an AppImage for any distribution, and a .deb package for Ubuntu, Debian and their relatives.
 - FFmpeg is included in every download.
 
+[Unreleased]: https://github.com/kitsorfan/VideoSpaceSaver/compare/v1.7.0...HEAD
 [1.7.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.7.0
 [1.6.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.6.0
 [1.5.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.5.0

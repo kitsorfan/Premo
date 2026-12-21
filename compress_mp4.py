@@ -439,6 +439,13 @@ def print_size_report(input_path: Path, output_path: Path) -> None:
 
 
 def main() -> None:
+    # Output sent to a file or a pipe on Windows uses the system code page, which has no Greek
+    # in Western Europe and no French accents in Greece. A file name it can't hold is written
+    # as \u escapes, so the run doesn't stop.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
     ffmpeg_bin = resolve_ffmpeg_binary()
 
     args = parse_args()
