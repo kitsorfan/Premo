@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
+from translations import tr
+
 REPO = "kitsorfan/VideoSpaceSaver"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -59,10 +61,10 @@ def parse_release(payload: bytes) -> Release:
         data = json.loads(payload)
         tag = data["tag_name"]
     except (ValueError, KeyError, TypeError) as exc:  # not JSON, or not a release
-        raise ValueError("GitHub's answer wasn't a release.") from exc
+        raise ValueError(tr("GitHub's answer wasn't a release.")) from exc
     key = version_key(tag) if isinstance(tag, str) else None
     if key is None or data.get("draft") or data.get("prerelease"):
-        raise ValueError(f"GitHub's latest release, {tag!r}, isn't a version number.")
+        raise ValueError(tr("GitHub's latest release, {tag}, isn't a version number.", tag=repr(tag)))
     notes = data.get("body")
     return Release(".".join(map(str, key)), notes if isinstance(notes, str) else "")
 

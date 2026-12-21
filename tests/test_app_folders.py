@@ -465,7 +465,7 @@ def test_the_photo_and_video_sliders_are_separate(window, mixed_library: Path) -
     window.quality_slider.setValue(window.quality_slider.value() + 1)
     assert window.status_title.text().startswith("2 finished videos to compress again")
     window.photo_quality_slider.setValue(window.photo_quality_slider.value() + 1)
-    assert window.status_title.text().startswith("2 finished videos and 1 photo to compress again")
+    assert window.status_title.text().startswith("2 finished videos and 1 finished photo to compress again")
 
 
 def test_copies_from_before_photos_keep_compressing_only_videos(window, tmp_path: Path) -> None:

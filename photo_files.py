@@ -32,6 +32,7 @@ from PIL import Image
 from PIL.JpegImagePlugin import get_sampling
 
 from encode_job import NO_WINDOW, MediaInfo, Progress
+from translations import tr
 
 JPEG_EXTENSIONS = {".jpg", ".jpeg", ".jpe"}
 PNG_EXTENSIONS = {".png"}
@@ -128,11 +129,11 @@ def probe_photo(path: Path) -> MediaInfo:
 def _jpeg_segments(data: bytes) -> tuple[list[tuple[int, bytes]], int]:
     """The segments before the image data, as (marker, whole segment), and where the first scan starts."""
     if data[:2] != b"\xff\xd8":
-        raise PhotoError("This isn't a JPEG file, whatever its name says.")
+        raise PhotoError(tr("This isn't a JPEG file, whatever its name says."))
     segments, pos, size = [], 2, len(data)
     while pos < size:
         if data[pos] != 0xFF:
-            raise PhotoError("The JPEG file is damaged.")
+            raise PhotoError(tr("The JPEG file is damaged."))
         start = pos
         while pos < size and data[pos] == 0xFF:  # fill bytes
             pos += 1
@@ -147,7 +148,7 @@ def _jpeg_segments(data: bytes) -> tuple[list[tuple[int, bytes]], int]:
         end = pos + int.from_bytes(data[pos : pos + 2], "big")
         segments.append((marker, data[start:end]))
         pos = end
-    raise PhotoError("The JPEG file ends before its image.")
+    raise PhotoError(tr("The JPEG file ends before its image."))
 
 
 def jpeg_extra_bytes(data: bytes) -> int:
@@ -185,9 +186,11 @@ def unsuitable(path: Path, photo_format: str) -> Unsuitable | None:
         return None  # compressing it fails, and says why
     if extra:
         return Unsuitable(
-            "Holds more than a photo",
-            "After the picture, this file carries something more, such as a motion photo's video, an HDR "
-            "version or a depth map, which compressing would lose. It was left as it is.",
+            tr("Holds more than a photo"),
+            tr(
+                "After the picture, this file carries something more, such as a motion photo's video, an HDR "
+                "version or a depth map, which compressing would lose. It was left as it is."
+            ),
             extras=True,
         )
     if photo_format == "avif":
@@ -198,9 +201,11 @@ def unsuitable(path: Path, photo_format: str) -> Unsuitable | None:
             return None
         if mode not in ("RGB", "L"):
             return Unsuitable(
-                "CMYK photo: choose JPEG",
-                "This photo is in CMYK colors, made for printing, which AVIF can't keep. "
-                "Choose JPEG as the photo format to compress it.",
+                tr("CMYK photo: choose JPEG"),
+                tr(
+                    "This photo is in CMYK colors, made for printing, which AVIF can't keep. "
+                    "Choose JPEG as the photo format to compress it."
+                ),
             )
     return None
 
@@ -295,9 +300,9 @@ def _same_pixels(original: bytes, copy: bytes) -> None:
     try:
         same = _pixels(original) == _pixels(copy)
     except (OSError, ValueError, SyntaxError) as exc:
-        raise PhotoError(f"The compressed photo couldn't be checked: {exc}") from exc
+        raise PhotoError(tr("The compressed photo couldn't be checked: {error}", error=exc)) from exc
     if not same:
-        raise PhotoError("The compressed photo doesn't have exactly the same pixels as the original, so it wasn't kept.")
+        raise PhotoError(tr("The compressed photo doesn't have exactly the same pixels as the original, so it wasn't kept."))
 
 
 def _with_original_metadata(original: bytes, encoded: bytes) -> bytes:
@@ -356,7 +361,13 @@ def _encode_avif(original: bytes, quality: int) -> bytes:
     with Image.open(io.BytesIO(result)) as check:
         check.load()
         if check.size != size:
-            raise PhotoError(f"The AVIF is {check.size[0]} × {check.size[1]}, but the photo is {size[0]} × {size[1]}.")
+            raise PhotoError(
+                tr(
+                    "The AVIF is {avif}, but the photo is {photo}.",
+                    avif=f"{check.size[0]} × {check.size[1]}",
+                    photo=f"{size[0]} × {size[1]}",
+                )
+            )
     return result
 
 
@@ -371,30 +382,30 @@ def _run_jpegtran(jpegtran: str, original: bytes, started: Callable[[subprocess.
             creationflags=NO_WINDOW,
         )
     except OSError as exc:
-        raise PhotoError(f"Could not start jpegtran: {exc}") from exc
+        raise PhotoError(tr("Could not start jpegtran: {error}", error=exc)) from exc
     started(proc)
     out, err = proc.communicate(original)
     if proc.returncode != 0:
-        message = err.decode("utf-8", "replace").strip() or f"jpegtran stopped with exit code {proc.returncode}"
+        message = err.decode("utf-8", "replace").strip() or tr("jpegtran stopped with exit code {code}", code=proc.returncode)
         raise PhotoError(message)
     return out
 
 
 def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
     if not data.startswith(_PNG_SIGNATURE):
-        raise PhotoError("This isn't a PNG file, whatever its name says.")
+        raise PhotoError(tr("This isn't a PNG file, whatever its name says."))
     chunks, pos = [], len(_PNG_SIGNATURE)
     while pos + 8 <= len(data):
         length = int.from_bytes(data[pos : pos + 4], "big")
         kind = data[pos + 4 : pos + 8]
         payload = data[pos + 8 : pos + 8 + length]
         if len(payload) != length or zlib.crc32(kind + payload) != int.from_bytes(data[pos + 8 + length : pos + 12 + length], "big"):
-            raise PhotoError("The PNG file is damaged.")
+            raise PhotoError(tr("The PNG file is damaged."))
         chunks.append((kind, payload))
         pos += 12 + length
         if kind == b"IEND":
             return chunks
-    raise PhotoError("The PNG file is cut short.")
+    raise PhotoError(tr("The PNG file is cut short."))
 
 
 def _png_chunk(kind: bytes, payload: bytes) -> bytes:
@@ -414,7 +425,7 @@ def _encode_png(original: bytes) -> bytes:
     try:
         raw = zlib.decompress(b"".join(payload for kind, payload in chunks if kind == b"IDAT"))
     except zlib.error as exc:
-        raise PhotoError(f"The PNG file is damaged: {exc}") from exc
+        raise PhotoError(tr("The PNG file is damaged: {error}", error=exc)) from exc
     best_header, best_data, refiltered = header, _deflate(raw), False
 
     animated = any(kind == b"acTL" for kind, _ in chunks)
@@ -478,9 +489,9 @@ class PhotoJob:
         except PhotoError as exc:
             self.error_text, self.returncode = str(exc), 1
         except Image.DecompressionBombError as exc:
-            self.error_text, self.returncode = f"The photo is too big to open: {exc}", 1
+            self.error_text, self.returncode = tr("The photo is too big to open: {error}", error=exc), 1
         except (OSError, ValueError, SyntaxError, MemoryError) as exc:
-            self.error_text, self.returncode = f"Couldn't compress the photo: {exc}", 1
+            self.error_text, self.returncode = tr("Couldn't compress the photo: {error}", error=exc), 1
         if self.cancelled:
             self.returncode = -1
         return self.returncode
@@ -506,7 +517,7 @@ class PhotoJob:
             return _encode_avif(original, settings.avif_quality)
         if settings.format == LOSSLESS:
             if not self.jpegtran:
-                raise PhotoError("Lossless JPEG needs jpegtran, which this copy of the app doesn't have.")
+                raise PhotoError(tr("Lossless JPEG needs jpegtran, which this copy of the app doesn't have."))
             result = _run_jpegtran(self.jpegtran, original, self._started)
             if not self.cancelled:
                 _same_pixels(original, result)

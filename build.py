@@ -338,10 +338,13 @@ a = Analysis(
     datas={datas!r},
     excludes=["imageio_ffmpeg", "tkinter"],  # imageio_ffmpeg would bundle a second ffmpeg
 )
-# A widgets-only, English-only app needs neither Qt's software OpenGL renderer (21 MB, Windows)
-# nor Qt's translations.
+# A widgets-only app needs neither Qt's software OpenGL renderer (21 MB, Windows) nor Qt's
+# translations, but for the French of Qt's own buttons and menus. Qt has no Greek: the app has its own.
 a.binaries = [b for b in a.binaries if not b[0].lower().endswith("opengl32sw.dll")]
-a.datas = [d for d in a.datas if "translations" not in d[0].replace("\\\\", "/").split("/")]
+a.datas = [
+    d for d in a.datas
+    if "translations" not in d[0].replace("\\\\", "/").split("/") or d[0].endswith("qtbase_fr.qm")
+]
 pyz = PYZ(a.pure)
 """
 SPEC_ONEDIR = """
@@ -408,13 +411,19 @@ def desktop_entry(command: str) -> str:
         "Type=Application\n"
         "Name=Video Space Saver\n"
         "GenericName=Video Compressor\n"
+        "GenericName[el]=Συμπίεση βίντεο\n"
+        "GenericName[fr]=Compresseur vidéo\n"
         f"Comment={SUMMARY}\n"
+        "Comment[el]=Κάντε τα βίντεο και τις φωτογραφίες μικρότερα, με την ίδια εμφάνιση\n"
+        "Comment[fr]=Réduisez vos vidéos et photos, sans changer leur apparence\n"
         f"Exec={command} %F\n"
         f"Icon={PACKAGE_NAME}\n"
         "Terminal=false\n"
         "Categories=AudioVideo;Video;Graphics;\n"
         f"MimeType={';'.join(VIDEO_MIME_TYPES)};\n"
         "Keywords=compress;shrink;smaller;video;photo;hevc;h265;av1;avif;jpeg;ffmpeg;\n"
+        "Keywords[el]=συμπίεση;μικρότερο;βίντεο;φωτογραφία;hevc;h265;av1;avif;jpeg;ffmpeg;\n"
+        "Keywords[fr]=compresser;réduire;vidéo;photo;hevc;h265;av1;avif;jpeg;ffmpeg;\n"
     )
 
 

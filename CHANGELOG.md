@@ -4,6 +4,10 @@ All notable changes to Video Space Saver. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Greek and French.** The app is now in Greek (Ελληνικά) and French (Français) as well as English, numbers included. It uses your system's language when it's one of those, and English otherwise. To pick another, use the new **Language** button at the bottom of the window; the app switches the next time it opens. On Linux, the app's menu entry is translated too. The Windows installer is still in English.
+
 ### Fixed
 
 - The command-line tool no longer stops when its output goes to a file or another program and a file name has letters that output can't hold, such as Greek letters on a Western copy of Windows. Those letters are written as `\u` codes instead.

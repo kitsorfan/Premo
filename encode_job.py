@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from translations import tr
+
 # Keep every ffmpeg call from flashing a console window when running as the windowed exe.
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
@@ -133,7 +135,7 @@ class EncodeJob:
                     creationflags=NO_WINDOW,
                 )
             except OSError as exc:
-                self._stderr_tail.append(f"Could not start ffmpeg: {exc}")
+                self._stderr_tail.append(tr("Could not start ffmpeg: {error}", error=exc))
                 self.returncode = -1
                 return self.returncode
         proc = self._proc

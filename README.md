@@ -34,6 +34,7 @@ Free and open source, for Windows and Linux.
 - **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
 - **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs. Photos: `.jpg`, `.jpeg` and `.png`.
 - **Light or dark, like your system.** It follows your system's setting, and switches when you change it. Or pick **Light** or **Dark** under **Theme**, at the bottom of the window.
+- **In English, Greek or French.** It uses your system's language when it's one of those, and English otherwise. Pick another under **Language**, at the bottom of the window; it takes effect the next time the app opens.
 - **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
 - **Updates itself.** Once a day it asks GitHub whether there's a newer version. If there is, it shows what's new, and installs it with a click once it has checked the download's signature. You can turn the daily check off.
 - **Nothing else to install.** FFmpeg and jpegtran are included, and the Windows installer needs no admin rights.
@@ -248,6 +249,7 @@ The workflow signs the checksums with the Ed25519 private key in the repository'
 | `update_signing.py` | The key that release checksums are signed with, and checking their signature. |
 | `photo_files.py` | Compressing photos: JPEG, AVIF, lossless JPEG with jpegtran, and lossless PNG. |
 | `video_files.py` | Finding the videos and photos in folder trees, and putting compressed files in place, or in place of their originals. |
+| `translations.py` | The app in the language chosen: its words, plurals and numbers. The Greek and French are in `translations_el.py` and `translations_fr.py`, keyed by the English. |
 | `build.py` | Fetches jpegtran, builds the app with PyInstaller, then the Windows installer or the Linux packages. |
 | `installer.iss` | The Inno Setup script for the Windows installer. |
 | `tests/` | End-to-end tests. |

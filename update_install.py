@@ -30,6 +30,7 @@ from PySide6.QtCore import QObject, QStandardPaths, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 import update_signing
+from translations import tr
 
 DOWNLOAD_URL = "https://github.com/kitsorfan/VideoSpaceSaver/releases/download/{tag}/{name}"
 TIMEOUT_MS = 30_000  # a download fails after this long with nothing received
@@ -168,7 +169,7 @@ class UpdateDownload(QObject):
         if self.cancelled:
             return
         if reply.error() != QNetworkReply.NetworkError.NoError:
-            self._fail(f"Couldn't download it: {reply.errorString()}")
+            self._fail(tr("Couldn't download it: {error}", error=reply.errorString()))
         elif self.fetching == update_signing.SUMS_NAME:
             self._on_sums(reply)
         elif self.fetching == update_signing.SIGNATURE_NAME:
@@ -179,7 +180,7 @@ class UpdateDownload(QObject):
     def _read_small(self, reply: QNetworkReply) -> bytes | None:
         data = bytes(reply.read(MAX_SMALL_FILE + 1).data())
         if len(data) > MAX_SMALL_FILE:
-            self._fail(f"GitHub's {update_signing.SUMS_NAME} for version {self.version} is too big.")
+            self._fail(tr("GitHub's {file} for version {version} is too big.", file=update_signing.SUMS_NAME, version=self.version))
             return None
         return data
 
@@ -196,23 +197,26 @@ class UpdateDownload(QObject):
         try:
             genuine = update_signing.verify(update_signing.signed_message(self.tag, self._sums), signature)
         except ImportError:  # a packaged build always has it: its self-test makes sure
-            self._fail("This copy can't check signatures, as the cryptography package is missing.")
+            self._fail(tr("This copy can't check signatures, as the cryptography package is missing."))
             return
         if not genuine:
             self._fail(
-                f"Version {self.version}'s signature doesn't match, so it may not come from Video Space Saver's "
-                "own releases. Nothing was installed."
+                tr(
+                    "Version {version}'s signature doesn't match, so it may not come from Video Space Saver's "
+                    "own releases. Nothing was installed.",
+                    version=self.version,
+                )
             )
             return
         self._expected = update_signing.parse_sums(self._sums).get(self.asset, "")
         if not self._expected:
-            self._fail(f"Version {self.version} has no {self.asset} to install.")
+            self._fail(tr("Version {version} has no {file} to install.", version=self.version, file=self.asset))
             return
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             self._file = open(self.partial, "wb")
         except OSError as exc:
-            self._fail(f"Couldn't save it in {self.folder}: {exc.strerror or exc}")
+            self._fail(tr("Couldn't save it in {folder}: {error}", folder=self.folder, error=exc.strerror or exc))
             return
         self._hash = hashlib.sha256()
         reply = self._get(self.asset)
@@ -236,7 +240,7 @@ class UpdateDownload(QObject):
         except OSError as exc:
             self.reply = None  # so that _on_finished ignores the finished that abort() brings
             reply.abort()
-            self._fail(f"Couldn't save it in {self.folder}: {exc.strerror or exc}")
+            self._fail(tr("Couldn't save it in {folder}: {error}", folder=self.folder, error=exc.strerror or exc))
             return
         self._hash.update(data)
 
@@ -247,16 +251,16 @@ class UpdateDownload(QObject):
         try:
             self._file.close()
         except OSError as exc:
-            self._fail(f"Couldn't save it in {self.folder}: {exc.strerror or exc}")
+            self._fail(tr("Couldn't save it in {folder}: {error}", folder=self.folder, error=exc.strerror or exc))
             return
         self._file = None
         if self._hash.hexdigest() != self._expected:
-            self._fail("The download doesn't match its checksum: it may be damaged. Nothing was installed.")
+            self._fail(tr("The download doesn't match its checksum: it may be damaged. Nothing was installed."))
             return
         try:
             os.replace(self.partial, self.path)
         except OSError as exc:
-            self._fail(f"Couldn't save it in {self.folder}: {exc.strerror or exc}")
+            self._fail(tr("Couldn't save it in {folder}: {error}", folder=self.folder, error=exc.strerror or exc))
             return
         self.ready.emit(self.path)
 

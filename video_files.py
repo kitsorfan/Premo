@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from encode_job import MediaInfo
+from translations import N_, number, percent, tr
 
 PARTIAL_TAG = ".compressing"  # clip.compressing.mp4 is clip.mp4 while it is being written
 
@@ -49,7 +50,7 @@ LOSSLESS_MIN_SAVING = 0.02
 # Codecs a video can already be in for compressing it again to be pointless: the app's own output.
 COMPACT_CODECS = {"hevc": "H.265", "av1": "AV1"}
 
-TRASH_NAME = "Recycle Bin" if sys.platform == "win32" else "Trash"
+TRASH_NAME = N_("Recycle Bin") if sys.platform == "win32" else N_("Trash")
 
 # A file that was just closed, or a video shown in a preview pane, can be locked for a moment on Windows.
 RETRIES = 3
@@ -145,26 +146,37 @@ class Outcome:
     details: str = ""  # anything else to know, for a tooltip
 
 
+def trash_name() -> str:
+    """The Recycle Bin or the Trash, in the language in use."""
+    return tr(TRASH_NAME)
+
+
 def check_copy(original: MediaInfo, copy: MediaInfo) -> str:
     """What is wrong with a compressed video, compared with its original, or "" if nothing is."""
     if copy.codec is None:
-        return "Couldn't find any video in the compressed file."
+        return tr("Couldn't find any video in the compressed file.")
     if not original.duration:
-        return "Couldn't read how long the original is, so there's no telling whether the compressed video is complete."
+        return tr("Couldn't read how long the original is, so there's no telling whether the compressed video is complete.")
     if not copy.duration:
-        return "Couldn't read how long the compressed video is."
+        return tr("Couldn't read how long the compressed video is.")
     if abs(copy.duration - original.duration) > max(1.0, original.duration * 0.01):
-        return (
-            f"The compressed video is {copy.duration:.1f} seconds long, "
-            f"but the original is {original.duration:.1f} seconds."
+        return tr(
+            "The compressed video is {copy} seconds long, but the original is {original} seconds.",
+            copy=number(copy.duration, 1),
+            original=number(original.duration, 1),
         )
     if original.width and original.height and copy.width and copy.height:
         if {copy.width, copy.height} != {original.width, original.height}:
-            return (
-                f"The compressed video is {copy.width} × {copy.height}, "
-                f"but the original is {original.width} × {original.height}."
+            return tr(
+                "The compressed video is {copy}, but the original is {original}.",
+                copy=f"{copy.width} × {copy.height}",
+                original=f"{original.width} × {original.height}",
             )
     return ""
+
+
+def _couldnt_save(noun: str) -> str:
+    return tr("Couldn't save the compressed video") if noun == "video" else tr("Couldn't save the compressed photo")
 
 
 def save_copy(partial: Path, output: Path, noun: str = "video") -> Outcome:
@@ -173,7 +185,7 @@ def save_copy(partial: Path, output: Path, noun: str = "video") -> Outcome:
         _retry(lambda: os.replace(partial, output))
     except OSError as exc:
         remove_quietly(partial)
-        return Outcome(Verdict.FAILED, reason=f"Couldn't save the compressed {noun}", details=str(exc))
+        return Outcome(Verdict.FAILED, reason=_couldnt_save(noun), details=str(exc))
     return Outcome(Verdict.SAVED, output)
 
 
@@ -201,24 +213,29 @@ def replace_original(
         before = original.stat()
         copy_size = partial.stat().st_size
     except OSError as exc:
-        return _keep_original(original, partial, Verdict.FAILED, "Couldn't read the files", str(exc), noun)
+        return _keep_original(original, partial, Verdict.FAILED, tr("Couldn't read the files"), str(exc), noun)
 
     if problem is None:
         problem = check_copy(original_info or MediaInfo(None, None, None, None), copy_info or MediaInfo(None, None, None, None))
     if problem:
         return _keep_original(
-            original, partial, Verdict.FAILED, "Didn't check out; original kept", f"{problem} The original was kept.", noun
+            original,
+            partial,
+            Verdict.FAILED,
+            tr("Didn't check out; original kept"),
+            tr("{problem} The original was kept.", problem=problem),
+            noun,
         )
 
     saving = 1 - copy_size / before.st_size if before.st_size else 0.0
     if saving < min_saving:
-        reason = f"Would save only {saving:.0%}" if saving > 0 else "Wasn't any smaller"
+        reason = tr("Would save only {saving}", saving=percent(saving)) if saving > 0 else tr("Wasn't any smaller")
         return _keep_original(
             original,
             partial,
             Verdict.KEPT,
             reason,
-            f"Compressing saved less than {min_saving:.0%}, so the original was kept as it was.",
+            tr("Compressing saved less than {saving}, so the original was kept as it was.", saving=percent(min_saving)),
             noun,
         )
 
@@ -228,8 +245,8 @@ def replace_original(
             original,
             partial,
             Verdict.FAILED,
-            f"{final.name} already exists",
-            f"There's already a different file named {final.name} here, so the original was kept.",
+            tr("{name} already exists", name=final.name),
+            tr("There's already a different file named {name} here, so the original was kept.", name=final.name),
             noun,
         )
 
@@ -237,22 +254,29 @@ def replace_original(
 
     if trash is not None:
         if _retry_trash(trash, original):
-            note = f"The original is in the {TRASH_NAME}."
+            note = tr("The original is in the {trash}.", trash=trash_name())
         elif original.exists():
             return _keep_original(
-                original, partial, Verdict.FAILED, f"Couldn't move the original to the {TRASH_NAME}", "The original was kept.", noun
+                original,
+                partial,
+                Verdict.FAILED,
+                tr("Couldn't move the original to the {trash}", trash=trash_name()),
+                tr("The original was kept."),
+                noun,
             )
         else:  # Windows deletes files too big for the Recycle Bin instead
-            note = f"The original was deleted, as it couldn't go to the {TRASH_NAME}."
+            note = tr("The original was deleted, as it couldn't go to the {trash}.", trash=trash_name())
         try:
             _retry(lambda: os.replace(partial, final))
         except OSError as exc:
             # The original is gone: whatever happens, this file must stay.
-            return Outcome(
-                Verdict.FAILED,
-                reason=f"Couldn't rename the compressed {noun}",
-                details=f"{note} The compressed {noun} is still at {partial}.\n\n{exc}",
-            )
+            if noun == "video":
+                reason = tr("Couldn't rename the compressed video")
+                where = tr("{note} The compressed video is still at {path}.", note=note, path=partial)
+            else:
+                reason = tr("Couldn't rename the compressed photo")
+                where = tr("{note} The compressed photo is still at {path}.", note=note, path=partial)
+            return Outcome(Verdict.FAILED, reason=reason, details=f"{where}\n\n{exc}")
         return Outcome(Verdict.SAVED, final, details=note)
 
     if same_name:
@@ -260,14 +284,19 @@ def replace_original(
             _retry(lambda: os.replace(partial, final))  # one step: either file is always there
         except OSError as exc:
             return _keep_original(
-                original, partial, Verdict.FAILED, "Couldn't replace the original", f"Is it open in another program?\n\n{exc}", noun
+                original,
+                partial,
+                Verdict.FAILED,
+                tr("Couldn't replace the original"),
+                f"{tr('Is it open in another program?')}\n\n{exc}",
+                noun,
             )
-        return Outcome(Verdict.SAVED, final, details="The original was deleted.")
+        return Outcome(Verdict.SAVED, final, details=tr("The original was deleted."))
 
     try:
         _retry(lambda: os.replace(partial, final))
     except OSError as exc:
-        return _keep_original(original, partial, Verdict.FAILED, f"Couldn't save the compressed {noun}", str(exc), noun)
+        return _keep_original(original, partial, Verdict.FAILED, _couldnt_save(noun), str(exc), noun)
     try:
         _retry(original.unlink)
     except OSError as exc:
@@ -275,10 +304,10 @@ def replace_original(
             remove_quietly(final)
         return Outcome(
             Verdict.FAILED,
-            reason="Couldn't delete the original",
-            details=f"Is it open in another program, or read-only? The original was kept.\n\n{exc}",
+            reason=tr("Couldn't delete the original"),
+            details=f"{tr('Is it open in another program, or read-only? The original was kept.')}\n\n{exc}",
         )
-    return Outcome(Verdict.SAVED, final, details=f"The original, {original.name}, was deleted.")
+    return Outcome(Verdict.SAVED, final, details=tr("The original, {name}, was deleted.", name=original.name))
 
 
 def _keep_original(
@@ -288,7 +317,12 @@ def _keep_original(
     if original.exists():
         remove_quietly(partial)
     else:
-        details += f"\n\nThe original isn't there anymore, so the compressed {noun} was left at {partial}."
+        left = (
+            tr("The original isn't there anymore, so the compressed video was left at {path}.", path=partial)
+            if noun == "video"
+            else tr("The original isn't there anymore, so the compressed photo was left at {path}.", path=partial)
+        )
+        details += f"\n\n{left}"
     return Outcome(verdict, reason=reason, details=details)
 
 
