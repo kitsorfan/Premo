@@ -16,7 +16,7 @@ Free and open source, for Windows and Linux.
 [![License: MIT](https://img.shields.io/badge/license-MIT-4cc26b)](LICENSE)
 ![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-969ca7)
 
-<img src="docs/screenshot.png" width="880" alt="Video Space Saver after compressing six videos: 5.56 GB saved, 72% smaller">
+<img src="docs/screenshot.png" width="880" alt="Video Space Saver after compressing six videos and seven photos: 5.58 GB saved, 72% smaller, with its video and photo settings">
 
 </div>
 
