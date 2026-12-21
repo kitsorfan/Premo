@@ -12,6 +12,8 @@ permissions:
 
 env:
   PYTHON_VERSION: "3.13"
+  # The last release as Video Space Saver: the packages are checked to update it to Premo.
+  OLD_NAME_RELEASE: v1.8.0
   # Qt's X11 libraries: installed before building so that PyInstaller bundles the ones it can.
   QT_LINUX_LIBS: >-
     libegl1 libgl1 libfontconfig1 libdbus-1-3 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0
@@ -48,16 +50,44 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $p = Start-Process dist\VideoSpaceSaver\VideoSpaceSaver.exe -ArgumentList --self-test -Wait -PassThru
+          $p = Start-Process dist\Premo\Premo.exe -ArgumentList --self-test -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "The app's self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Check an update turns Video Space Saver into Premo
+        env:
+          QT_QPA_PLATFORM: offscreen
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # As Video Space Saver updates itself: its setup, with the options update_install.restart_command gives it.
+          gh release download $env:OLD_NAME_RELEASE --repo "${{ github.repository }}" --pattern VideoSpaceSaver-Setup.exe --dir old
+          $p = Start-Process old\VideoSpaceSaver-Setup.exe -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, /CURRENTUSER, '/TASKS="desktopicon,sendto"' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Video Space Saver's setup failed with exit code $($p.ExitCode)" }
+          $p = Start-Process dist\Premo-Setup.exe -ArgumentList /SILENT, /SUPPRESSMSGBOXES, /NORESTART, /CLOSEAPPLICATIONS, /CURRENTUSER, /RELAUNCH=1 -PassThru
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 5
+          $app = Get-Process Premo -ErrorAction SilentlyContinue
+          if (-not $app) { throw "Setup didn't open Premo after updating Video Space Saver" }
+          $app | Stop-Process -Force
+          $folder = "$env:LOCALAPPDATA\Programs\Video Space Saver"
+          if (-not (Test-Path "$folder\Premo.exe")) { throw "Premo wasn't installed in Video Space Saver's folder" }
+          $places = [Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("SendTo")
+          foreach ($old in @("$folder\VideoSpaceSaver.exe") + ($places | ForEach-Object { "$_\Video Space Saver.lnk" })) {
+            if (Test-Path $old) { throw "$old is still there" }
+          }
+          foreach ($new in $places | ForEach-Object { "$_\Premo.lnk" }) {
+            if (-not (Test-Path $new)) { throw "$new is missing" }
+          }
+          $p = Start-Process "$folder\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Uninstalling failed with exit code $($p.ExitCode)" }
 
       - name: Check the installer installs a working app
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $p = Start-Process dist\VideoSpaceSaver-Setup.exe -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, /CURRENTUSER -Wait -PassThru
+          $p = Start-Process dist\Premo-Setup.exe -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, /CURRENTUSER -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
-          $exe = "$env:LOCALAPPDATA\Programs\Video Space Saver\VideoSpaceSaver.exe"
+          $exe = "$env:LOCALAPPDATA\Programs\Premo\Premo.exe"
           if (-not (Test-Path $exe)) { throw "The app wasn't installed at $exe" }
           $p = Start-Process $exe -ArgumentList --self-test -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "The installed app's self-test failed with exit code $($p.ExitCode)" }
@@ -68,11 +98,11 @@ jobs:
         run: |
           # Over the copy installed above, with the options update_install.restart_command gives it.
           # WaitForExit waits for Setup alone: -Wait would also wait for the app it opens.
-          $p = Start-Process dist\VideoSpaceSaver-Setup.exe -ArgumentList /SILENT, /SUPPRESSMSGBOXES, /NORESTART, /CLOSEAPPLICATIONS, /CURRENTUSER, /RELAUNCH=1 -PassThru
+          $p = Start-Process dist\Premo-Setup.exe -ArgumentList /SILENT, /SUPPRESSMSGBOXES, /NORESTART, /CLOSEAPPLICATIONS, /CURRENTUSER, /RELAUNCH=1 -PassThru
           $p.WaitForExit()
           if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
           Start-Sleep -Seconds 5
-          $app = Get-Process VideoSpaceSaver -ErrorAction SilentlyContinue
+          $app = Get-Process Premo -ErrorAction SilentlyContinue
           if (-not $app) { throw "Setup didn't open the app again after updating it" }
           $app | Stop-Process -Force
 
@@ -80,8 +110,8 @@ jobs:
         with:
           name: windows
           path: |
-            dist/VideoSpaceSaver-Setup.exe
-            dist/VideoSpaceSaver-Windows-portable.zip
+            dist/Premo-Setup.exe
+            dist/Premo-Windows-portable.zip
           if-no-files-found: error
 
   linux:
@@ -119,14 +149,14 @@ jobs:
         run: python build.py
 
       - name: Check the AppImage starts
-        run: QT_QPA_PLATFORM=offscreen dist/VideoSpaceSaver-x86_64.AppImage --self-test
+        run: QT_QPA_PLATFORM=offscreen dist/Premo-x86_64.AppImage --self-test
 
       - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: |
-            dist/VideoSpaceSaver-x86_64.AppImage
-            dist/VideoSpaceSaver-amd64.deb
+            dist/Premo-x86_64.AppImage
+            dist/Premo-amd64.deb
           if-no-files-found: error
 
   linux-check:
@@ -148,14 +178,28 @@ jobs:
       - name: Install the .deb and start the app
         run: |
           sudo apt-get update
-          sudo apt-get install -y ./VideoSpaceSaver-amd64.deb desktop-file-utils
-          video-space-saver --self-test
-          desktop-file-validate /usr/share/applications/video-space-saver.desktop
+          sudo apt-get install -y ./Premo-amd64.deb desktop-file-utils
+          premo --self-test
+          desktop-file-validate /usr/share/applications/premo.desktop
+
+      - name: Check an update turns Video Space Saver into Premo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # As Video Space Saver updates itself: apt installs the new package, then it starts its own program again.
+          sudo apt-get remove -y premo
+          gh release download "$OLD_NAME_RELEASE" --repo "${{ github.repository }}" --pattern VideoSpaceSaver-amd64.deb --dir old
+          sudo apt-get install -y ./old/VideoSpaceSaver-amd64.deb
+          sudo apt-get install -y ./Premo-amd64.deb
+          if dpkg -s video-space-saver > /dev/null 2>&1; then echo "Video Space Saver's package is still installed"; exit 1; fi
+          test ! -e /usr/share/applications/video-space-saver.desktop
+          /opt/video-space-saver/VideoSpaceSaver --self-test
+          premo --self-test
 
       - name: Start the AppImage
         run: |
-          chmod +x VideoSpaceSaver-x86_64.AppImage
-          ./VideoSpaceSaver-x86_64.AppImage --self-test
+          chmod +x Premo-x86_64.AppImage
+          ./Premo-x86_64.AppImage --self-test
 
   publish:
     name: Publish the release
@@ -171,6 +215,14 @@ jobs:
         with:
           path: assets
           merge-multiple: true
+
+      - name: Add the updates under Video Space Saver's names
+        working-directory: assets
+        run: |
+          # Copies of Video Space Saver 1.8.0 and older download these names to update themselves.
+          cp Premo-Setup.exe VideoSpaceSaver-Setup.exe
+          cp Premo-x86_64.AppImage VideoSpaceSaver-x86_64.AppImage
+          cp Premo-amd64.deb VideoSpaceSaver-amd64.deb
 
       - name: Write checksums
         working-directory: assets
@@ -194,4 +246,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" assets/* --title "Video Space Saver ${TAG#v}" --notes-file notes.md --verify-tag
+        run: gh release create "$TAG" assets/* --title "Premo ${TAG#v}" --notes-file notes.md --verify-tag

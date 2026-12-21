@@ -2,21 +2,21 @@
 
 <img src="docs/icon.png" width="96" alt="">
 
-# Video Space Saver
+# Premo
 
 **Make videos and photos smaller. Keep them looking the same.**
 
 Drag in your videos and photos, press Start, and get copies that take a fraction of the space and are hard to tell from the originals.<br>
-Free and open source, for Windows and Linux.
+Free and open source, for Windows and Linux. Formerly Video Space Saver.
 
-[![Download the latest version](https://img.shields.io/github/v/release/kitsorfan/VideoSpaceSaver?label=Download&style=for-the-badge&color=4f8cff)](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest)
+[![Download the latest version](https://img.shields.io/github/v/release/kitsorfan/Premo?label=Download&style=for-the-badge&color=4f8cff)](https://github.com/kitsorfan/Premo/releases/latest)
 
-[![Downloads](https://img.shields.io/github/downloads/kitsorfan/VideoSpaceSaver/total?color=8b5cf6)](https://github.com/kitsorfan/VideoSpaceSaver/releases)
-[![Tests](https://github.com/kitsorfan/VideoSpaceSaver/actions/workflows/ci.yml/badge.svg)](https://github.com/kitsorfan/VideoSpaceSaver/actions/workflows/ci.yml)
+[![Downloads](https://img.shields.io/github/downloads/kitsorfan/Premo/total?color=8b5cf6)](https://github.com/kitsorfan/Premo/releases)
+[![Tests](https://github.com/kitsorfan/Premo/actions/workflows/ci.yml/badge.svg)](https://github.com/kitsorfan/Premo/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4cc26b)](LICENSE)
 ![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-969ca7)
 
-<img src="docs/screenshot.png" width="880" alt="Video Space Saver after compressing six videos and seven photos: 5.58 GB saved, 72% smaller, with its video and photo settings">
+<img src="docs/screenshot.png" width="880" alt="Premo after compressing six videos and seven photos: 5.58 GB saved, 72% smaller, with its video and photo settings">
 
 </div>
 
@@ -42,41 +42,44 @@ Free and open source, for Windows and Linux.
 
 ## Download and install
 
+> [!NOTE]
+> Premo was called **Video Space Saver** up to version 1.8.0. If you have it, it updates itself to Premo: click **Update available** at the bottom right of its window. Your settings stay as they were. The portable zip, and copies installed with pipx, don't update themselves: download Premo below instead.
+
 | Your system | Download | How to install |
 | --- | --- | --- |
-| **Windows 10 / 11** (64-bit) | [VideoSpaceSaver-Setup.exe](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-Setup.exe) | Run it. |
-| Windows, without installing | [VideoSpaceSaver-Windows-portable.zip](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-Windows-portable.zip) | Unzip it, then run `VideoSpaceSaver.exe`. |
-| **Ubuntu, Debian, Linux Mint, Pop!_OS** | [VideoSpaceSaver-amd64.deb](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-amd64.deb) | `sudo apt install ./VideoSpaceSaver-amd64.deb` |
-| **Any Linux** (Fedora, Arch, openSUSE, ...) | [VideoSpaceSaver-x86_64.AppImage](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-x86_64.AppImage) | Make it executable, then run it. |
+| **Windows 10 / 11** (64-bit) | [Premo-Setup.exe](https://github.com/kitsorfan/Premo/releases/latest/download/Premo-Setup.exe) | Run it. |
+| Windows, without installing | [Premo-Windows-portable.zip](https://github.com/kitsorfan/Premo/releases/latest/download/Premo-Windows-portable.zip) | Unzip it, then run `Premo.exe`. |
+| **Ubuntu, Debian, Linux Mint, Pop!_OS** | [Premo-amd64.deb](https://github.com/kitsorfan/Premo/releases/latest/download/Premo-amd64.deb) | `sudo apt install ./Premo-amd64.deb` |
+| **Any Linux** (Fedora, Arch, openSUSE, ...) | [Premo-x86_64.AppImage](https://github.com/kitsorfan/Premo/releases/latest/download/Premo-x86_64.AppImage) | Make it executable, then run it. |
 
-Every release lists SHA-256 checksums in `SHA256SUMS.txt`, signed in `SHA256SUMS.txt.sig`. Older versions are on the [releases page](https://github.com/kitsorfan/VideoSpaceSaver/releases).
+Every release lists SHA-256 checksums in `SHA256SUMS.txt`, signed in `SHA256SUMS.txt.sig`. Older versions are on the [releases page](https://github.com/kitsorfan/Premo/releases).
 
 ### Windows
 
-Run `VideoSpaceSaver-Setup.exe`. It installs for your user only, into `%LOCALAPPDATA%\Programs\Video Space Saver`, so it needs no admin rights. It adds a Start menu entry, and you can choose a desktop icon and a right-click **Send to → Video Space Saver** entry. To uninstall, use **Settings → Apps**.
+Run `Premo-Setup.exe`. It installs for your user only, into `%LOCALAPPDATA%\Programs\Premo`, so it needs no admin rights. It adds a Start menu entry, and you can choose a desktop icon and a right-click **Send to → Premo** entry. To uninstall, use **Settings → Apps**.
 
 > [!NOTE]
 > The app isn't code-signed yet, so Windows may say **"Windows protected your PC"**. Click **More info**, then **Run anyway**.
 
-The portable zip needs no installing: unzip it anywhere and run `VideoSpaceSaver.exe`. Keep the `_internal` folder next to it.
+The portable zip needs no installing: unzip it anywhere and run `Premo.exe`. Keep the `_internal` folder next to it.
 
 ### Linux
 
-**Ubuntu, Debian and their relatives:** install the .deb package. It adds Video Space Saver to your app menu and to **Open With** for videos and photos.
+**Ubuntu, Debian and their relatives:** install the .deb package. It adds Premo to your app menu and to **Open With** for videos and photos.
 
 ```bash
-wget https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-amd64.deb
-sudo apt install ./VideoSpaceSaver-amd64.deb
+wget https://github.com/kitsorfan/Premo/releases/latest/download/Premo-amd64.deb
+sudo apt install ./Premo-amd64.deb
 ```
 
-Start it from the app menu, or run `video-space-saver`. To uninstall: `sudo apt remove video-space-saver`.
+Start it from the app menu, or run `premo`. To uninstall: `sudo apt remove premo`.
 
 **Any other distribution:** use the AppImage. It's a single file that runs without installing.
 
 ```bash
-wget https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-x86_64.AppImage
-chmod +x VideoSpaceSaver-x86_64.AppImage
-./VideoSpaceSaver-x86_64.AppImage
+wget https://github.com/kitsorfan/Premo/releases/latest/download/Premo-x86_64.AppImage
+chmod +x Premo-x86_64.AppImage
+./Premo-x86_64.AppImage
 ```
 
 Both need a 64-bit system from 2022 or later (glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 or newer).
@@ -89,8 +92,8 @@ Both need a 64-bit system from 2022 or later (glibc 2.35+: Ubuntu 22.04, Debian 
 If you have Python 3.10 or newer, [pipx](https://pipx.pypa.io) installs the app straight from this repository:
 
 ```bash
-pipx install git+https://github.com/kitsorfan/VideoSpaceSaver
-video-space-saver
+pipx install git+https://github.com/kitsorfan/Premo
+premo
 ```
 
 This also installs the `compress-video` command-line tool.
@@ -108,11 +111,11 @@ When the queue is done, you can change a setting and press **Start** again. The 
 
 **Rescan** looks in the folders you added again, as if you'd cleared the queue and added them anew: new videos and photos join it, files no longer there leave it, and the rest wait to be compressed again. Files that replaced their originals stay done, and the app never adds the compressed files it made itself.
 
-Press **F1**, or click **About Video Space Saver** at the bottom right, for the version and license, to check for updates, and to report a bug.
+Press **F1**, or click **About Premo** at the bottom right, for the version and license, to check for updates, and to report a bug.
 
 When a new version is out, an **Update available** button appears next to it. Click it to see what's new, then **Update and restart**: the app downloads the new version, installs it and opens again. If you installed the .deb, it asks for your password first. To stop the daily check, untick **Check for updates automatically** in the About window.
 
-Before it installs anything, the app checks that the download matches the release's checksums, and that the checksums are signed by Video Space Saver's own releases. If either check fails, nothing is installed. The portable zip, and copies installed with pipx or run from source, can't update themselves: for those, the button opens the new version's page.
+Before it installs anything, the app checks that the download matches the release's checksums, and that the checksums are signed by Premo's own releases. If either check fails, nothing is installed. The portable zip, and copies installed with pipx or run from source, can't update themselves: for those, the button opens the new version's page.
 
 ### Shrink a whole folder in place
 
@@ -222,9 +225,9 @@ The tests encode generated clips and photos with the command-line tool and with 
 .venv/bin/python build.py      # Windows: .venv\Scripts\python build.py
 ```
 
-On Windows this makes `dist\VideoSpaceSaver\VideoSpaceSaver.exe` and the portable zip. If [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`), it also makes the installer.
+On Windows this makes `dist\Premo\Premo.exe` and the portable zip. If [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`), it also makes the installer.
 
-On Linux it makes `dist/VideoSpaceSaver/VideoSpaceSaver`, plus the .deb package if `dpkg-deb` is installed, and the AppImage if [appimagetool](https://github.com/AppImage/appimagetool/releases) is on your `PATH` or named by `APPIMAGETOOL`.
+On Linux it makes `dist/Premo/Premo`, plus the .deb package if `dpkg-deb` is installed, and the AppImage if [appimagetool](https://github.com/AppImage/appimagetool/releases) is on your `PATH` or named by `APPIMAGETOOL`.
 
 `build.py --onefile` makes a single portable executable instead.
 
@@ -233,7 +236,7 @@ On Linux it makes `dist/VideoSpaceSaver/VideoSpaceSaver`, plus the .deb package 
 1. Set `APP_VERSION` in `video_compressor_app.py`, and describe the changes in `CHANGELOG.md`.
 2. Commit, then tag and push: `git tag v1.2.0 && git push origin main v1.2.0`.
 
-The [Release workflow](.github/workflows/release.yml) builds every package on Windows and Linux and checks that each one starts. It installs the .deb on Ubuntu 22.04, 24.04 and 26.04, then publishes the release with its notes and checksums. To try the packages without publishing, run the workflow by hand from the **Actions** tab.
+The [Release workflow](.github/workflows/release.yml) builds every package on Windows and Linux and checks that each one starts. It installs the .deb on Ubuntu 22.04, 24.04 and 26.04, and checks that the Windows installer and the .deb update Video Space Saver 1.8.0 to Premo. Then it publishes the release with its notes and checksums. Each release also has the Windows installer, the AppImage and the .deb under their old names, `VideoSpaceSaver-…`, as copies of Video Space Saver download those to update themselves. To try the packages without publishing, run the workflow by hand from the **Actions** tab.
 
 The workflow signs the checksums with the Ed25519 private key in the repository's `UPDATE_SIGNING_KEY` secret (base64, 32 bytes). Its public key is in `UPDATE_KEYS`, in `update_signing.py`, and the apps already out there only trust the keys listed there. To change keys, first release a version that lists both the old key and the new one.
 
@@ -257,11 +260,11 @@ The workflow signs the checksums with the Ed25519 private key in the repository'
 
 ## Contributing
 
-Bug reports and ideas are welcome: [open an issue](https://github.com/kitsorfan/VideoSpaceSaver/issues/new/choose), or use **Report a bug** in the app's About window, which fills in your version and system. Pull requests too. Please run the tests first.
+Bug reports and ideas are welcome: [open an issue](https://github.com/kitsorfan/Premo/issues/new/choose), or use **Report a bug** in the app's About window, which fills in your version and system. Pull requests too. Please run the tests first.
 
 ## License
 
-Video Space Saver is under the [MIT License](LICENSE). The downloads also include FFmpeg (GPL v3), Qt and PySide6 (LGPL v3), Pillow, libjpeg-turbo and the Python runtime, each under its own license: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Premo is under the [MIT License](LICENSE). The downloads also include FFmpeg (GPL v3), Qt and PySide6 (LGPL v3), Pillow, libjpeg-turbo and the Python runtime, each under its own license: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 <div align="center">
 <sub>Made by Kitsos Orfanopoulos · <a href="https://www.kitsorfan.com">www.kitsorfan.com</a></sub>

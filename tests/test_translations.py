@@ -246,9 +246,9 @@ def test_a_count_picks_the_french_form() -> None:
 
 
 def test_a_message_can_be_in_a_language_not_in_use() -> None:
-    text = "Video Space Saver will be in English the next time you open it."
-    assert translations.tr_in("el", text) == "Το Video Space Saver θα είναι στα ελληνικά την επόμενη φορά που θα το ανοίξετε."
-    assert translations.tr_in("fr", text).startswith("Video Space Saver sera en français")
+    text = "Premo will be in English the next time you open it."
+    assert translations.tr_in("el", text) == "Το Premo θα είναι στα ελληνικά την επόμενη φορά που θα το ανοίξετε."
+    assert translations.tr_in("fr", text).startswith("Premo sera en français")
     assert translations.tr_in("en", text) == text
     assert tr(text) == text
 
@@ -380,7 +380,7 @@ def test_the_language_menu_keeps_the_choice_for_next_time(tmp_path: Path, monkey
         win.language_actions["fr"].trigger()
         assert win.settings.value("language") == "fr"
         assert win.language_actions["fr"].isChecked()
-        assert said == ["Video Space Saver sera en français la prochaine fois que vous l'ouvrirez."]
+        assert said == ["Premo sera en français la prochaine fois que vous l'ouvrirez."]
 
         win.language_actions["en"].trigger()  # the language in use: nothing to say
         assert win.settings.value("language") == "en"

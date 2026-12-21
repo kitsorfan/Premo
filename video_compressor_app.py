@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Video Space Saver: a desktop app around compress_mp4.py and photo_files.py, for Windows and Linux.
+"""Premo: a desktop app around compress_mp4.py and photo_files.py, for Windows and Linux.
 
 Drop videos, photos or folders onto the window, pick quality and format, press Start.
 Each video is re-encoded to H.265 (HEVC) or AV1 by FFmpeg, on the NVIDIA GPU when there is one.
@@ -9,7 +9,7 @@ Every file is saved as a copy or in place of the original.
     python video_compressor_app.py [videos or folders ...]
     python video_compressor_app.py --self-test    start up, check FFmpeg, and quit (for CI)
 
-build.py packages this as VideoSpaceSaver.exe and its installer on Windows,
+build.py packages this as Premo.exe and its installer on Windows,
 and as an AppImage and a .deb package on Linux.
 """
 
@@ -52,6 +52,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
+    QBrush,
     QColor,
     QDesktopServices,
     QFont,
@@ -61,6 +62,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QLinearGradient,
     QPainter,
+    QPainterPath,
     QPalette,
     QPen,
     QPixmap,
@@ -111,14 +113,15 @@ from update_check import Updates
 from update_install import Install, UpdateDownload
 from video_files import COMPACT_CODECS, Outcome, Verdict, trash_name
 
-APP_NAME = "Video Space Saver"
+APP_NAME = "Premo"  # called Video Space Saver up to 1.8.0
 APP_VERSION = "1.8.0"
-APP_ID = "kitsorfan.VideoSpaceSaver"  # Windows taskbar grouping
-DESKTOP_ID = "video-space-saver"  # Linux .desktop file name, which ties the window to its menu entry and icon
+APP_ID = "kitsorfan.Premo"  # Windows taskbar grouping
+DESKTOP_ID = "premo"  # Linux .desktop file name, which ties the window to its menu entry and icon
+# Still under the old name, so that settings carry over from Video Space Saver.
 SETTINGS_ORG, SETTINGS_APP = "kitsorfan", "VideoSpaceSaver"
 AUTHOR = "Kitsos Orfanopoulos"
 AUTHOR_SITE = "www.kitsorfan.com"
-REPO_URL = "https://github.com/kitsorfan/VideoSpaceSaver"
+REPO_URL = "https://github.com/kitsorfan/Premo"
 TAGLINE = N_("Make videos and photos smaller. Keep them looking the same.")
 AUDIO_BITRATE = "192k"
 
@@ -366,11 +369,11 @@ DARK = Theme(
     box_border="#5a616d",
     box_disabled_border="#3a3e46",
     box_disabled_dot="#9aa0aa",
-    accent="#4f8cff",
-    accent_hover="#6d9fff",
-    link="#4f8cff",
-    primary_disabled="#2b3550",
-    primary_disabled_text="#8892a6",
+    accent="#ec6518",  # a little deeper than the icon's orange, so white text on it stays readable
+    accent_hover="#f47c2c",
+    link="#ec6518",
+    primary_disabled="#45301f",
+    primary_disabled_text="#a8978a",
     stop="#c94a44",
     stop_hover="#dc5b55",
     success="#4cc26b",
@@ -378,7 +381,7 @@ DARK = Theme(
     warning="#e3b341",
     drop_border="#3b4049",
     drop_bg="#1b1d21",
-    drop_active_bg="#1d2433",
+    drop_active_bg="#2b211b",
     scroll_handle="#3a3e47",
     scroll_handle_hover="#4a4f5a",
     slider_handle_border="#ffffff",
@@ -403,11 +406,11 @@ LIGHT = Theme(
     box_border="#9aa1ac",
     box_disabled_border="#d6dae0",
     box_disabled_dot="#ffffff",
-    accent="#2f6fe4",
-    accent_hover="#2560cc",
-    link="#215fd0",
-    primary_disabled="#c5d4f2",
-    primary_disabled_text="#f5f8ff",
+    accent="#c2410c",
+    accent_hover="#a8360a",
+    link="#b4390a",
+    primary_disabled="#f3d3bf",
+    primary_disabled_text="#fffaf6",
     stop="#d0453f",
     stop_hover="#b93a35",
     success="#1b7f39",
@@ -415,7 +418,7 @@ LIGHT = Theme(
     warning="#9a6700",
     drop_border="#c3c9d2",
     drop_bg="#f7f8fa",
-    drop_active_bg="#eaf1ff",
+    drop_active_bg="#fff1e8",
     scroll_handle="#c7ccd4",
     scroll_handle_hover="#a9b0bb",
     slider_handle_border="#b3b9c3",
@@ -777,38 +780,98 @@ def short_error(error_text: str) -> str:
 # ---------------------------------------------------------------- icon
 
 
+def _rotate_about(painter: QPainter, x: float, y: float, degrees: float) -> None:
+    painter.translate(x, y)
+    painter.rotate(degrees)
+    painter.translate(-x, -y)
+
+
 def render_icon(size: int) -> QImage:
-    """The app icon: a play symbol squeezed between two chevrons, on a blue-violet tile."""
+    """The app icon: a folder of photos and videos squeezed between two orange chevrons, on a graphite tile.
+
+    Drawn on a 128-unit grid. Below 32 pixels the chevrons go and the folder grows, so it stays clear.
+    """
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
-    s = float(size)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(size / 128, size / 128)
+    orange = QColor("#f97316")
 
-    margin = s * 0.06
-    tile = QRectF(margin, margin, s - 2 * margin, s - 2 * margin)
+    tile = QRectF(7.68, 7.68, 112.64, 112.64)
     gradient = QLinearGradient(tile.topLeft(), tile.bottomRight())
-    gradient.setColorAt(0.0, QColor("#4f8cff"))
-    gradient.setColorAt(1.0, QColor("#8b5cf6"))
+    gradient.setColorAt(0.0, QColor("#3f3f46"))
+    gradient.setColorAt(1.0, QColor("#18181b"))
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(gradient)
-    painter.drawRoundedRect(tile, s * 0.23, s * 0.23)
+    painter.drawRoundedRect(tile, 29.44, 29.44)
 
+    small = size < 32
+    if small:  # no room for the chevrons: a bigger folder instead
+        painter.translate(64, 64)
+        painter.scale(1.3, 1.3)
+        painter.translate(-64, -64)
     white = QColor("white")
-    outline = QPen(white, max(1.0, s * 0.035))
-    outline.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(outline)
-    painter.setBrush(white)
-    painter.drawPolygon(QPolygonF([QPointF(s * 0.39, s * 0.32), QPointF(s * 0.39, s * 0.68), QPointF(s * 0.66, s * 0.50)]))
+    gap = QPen(QBrush(gradient), 3.5)  # the tile's colour around a shape, to part it from the one behind
+    gap.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
 
-    if size >= 32:
-        chevron = QPen(QColor(255, 255, 255, 220), s * 0.055)
+    back = QPainterPath()  # the folder's back, with its tab
+    back.moveTo(36, 47)
+    back.arcTo(QRectF(36, 42, 10, 10), 180, -90)
+    back.lineTo(54, 42)
+    back.quadTo(56, 42, 57.5, 43.5)
+    back.lineTo(62, 48)
+    back.lineTo(87, 48)
+    back.arcTo(QRectF(82, 48, 10, 10), 90, -90)
+    back.lineTo(92, 87)
+    back.arcTo(QRectF(82, 82, 10, 10), 0, -90)
+    back.lineTo(41, 92)
+    back.arcTo(QRectF(36, 82, 10, 10), -90, -90)
+    back.closeSubpath()
+    painter.setBrush(QColor(255, 255, 255, 128))
+    painter.drawPath(back)
+
+    painter.save()  # a photo, leaning back
+    _rotate_about(painter, 55, 51, -8)
+    painter.setBrush(white)
+    painter.drawRoundedRect(QRectF(42, 36, 27, 31), 4, 4)
+    painter.setBrush(orange)
+    painter.drawEllipse(QPointF(49.5, 43.5), 3.2, 3.2)
+    painter.drawPolygon(QPolygonF([QPointF(45, 61), QPointF(52, 51), QPointF(56.5, 56), QPointF(59.5, 53), QPointF(66, 61)]))
+    painter.restore()
+
+    painter.save()  # a video, leaning forward
+    _rotate_about(painter, 74, 50, 7)
+    painter.setPen(gap)
+    painter.setBrush(white)
+    painter.drawRoundedRect(QRectF(60, 34, 28, 33), 4, 4)
+    play = QPen(orange, 2.5)
+    play.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(play)
+    painter.setBrush(orange)
+    painter.drawPolygon(QPolygonF([QPointF(69, 41.5), QPointF(69, 54.5), QPointF(79, 48)]))
+    painter.restore()
+
+    front = QPainterPath()  # the folder's front, which they're tucked into
+    front.moveTo(36, 61)
+    front.lineTo(92, 61)
+    front.lineTo(92, 87)
+    front.arcTo(QRectF(82, 82, 10, 10), 0, -90)
+    front.lineTo(41, 92)
+    front.arcTo(QRectF(36, 82, 10, 10), -90, -90)
+    front.closeSubpath()
+    painter.setPen(gap)
+    painter.setBrush(white)
+    painter.drawPath(front)
+
+    if not small:
+        chevron = QPen(orange, 7)
         chevron.setCapStyle(Qt.PenCapStyle.RoundCap)
         chevron.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(chevron)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPolyline(QPolygonF([QPointF(s * 0.17, s * 0.39), QPointF(s * 0.27, s * 0.50), QPointF(s * 0.17, s * 0.61)]))
-        painter.drawPolyline(QPolygonF([QPointF(s * 0.83, s * 0.39), QPointF(s * 0.73, s * 0.50), QPointF(s * 0.83, s * 0.61)]))
+        painter.drawPolyline(QPolygonF([QPointF(17, 52), QPointF(27, 64), QPointF(17, 76)]))
+        painter.drawPolyline(QPolygonF([QPointF(111, 52), QPointF(101, 64), QPointF(111, 76)]))
     painter.end()
     return image
 
@@ -1705,11 +1768,11 @@ class StagedUpdate:
 
 
 INSTALL_HINTS = {  # how each kind of install updates itself: see update_install
-    "setup": N_("Video Space Saver closes, installs version {version}, and opens again."),
+    "setup": N_("Premo closes, installs version {version}, and opens again."),
     "appimage": N_("Your AppImage is replaced with version {version}, and the app opens again."),
-    "deb": N_("Video Space Saver closes and asks for your password to install version {version}, then opens again."),
+    "deb": N_("Premo closes and asks for your password to install version {version}, then opens again."),
 }
-CHECKED_HINT = N_("The download is only installed if it's signed by Video Space Saver's own releases.")
+CHECKED_HINT = N_("The download is only installed if it's signed by Premo's own releases.")
 
 
 def release_notes_markdown(notes: str) -> str:
@@ -1829,7 +1892,7 @@ class UpdateDialog(QDialog):
             release.version,
             self.install.asset,
             update_install.download_folder(),
-            f"VideoSpaceSaver/{APP_VERSION}",
+            f"Premo/{APP_VERSION}",
             self,
         )
         self.download.progress.connect(self._on_progress)
@@ -2378,7 +2441,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 APP_NAME,
-                translations.tr_in(language, "Video Space Saver will be in English the next time you open it."),
+                translations.tr_in(language, "Premo will be in English the next time you open it."),
             )
 
     def _choose_theme(self, choice: str) -> None:

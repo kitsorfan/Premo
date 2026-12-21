@@ -39,7 +39,7 @@ import video_compressor_app as app_module  # noqa: E402
 from update_check import Release  # noqa: E402
 from update_install import Install, UpdateDownload, detect_install, install_now, restart_command  # noqa: E402
 
-APPIMAGE = "VideoSpaceSaver-x86_64.AppImage"
+APPIMAGE = "Premo-x86_64.AppImage"
 NEW_APP = b"the new version " * 50_000  # big enough to arrive in several parts
 
 
@@ -144,7 +144,7 @@ def wait_until(condition, timeout: float = 15) -> None:
 
 def download(folder: Path, version: str = "9.0.0", asset: str = APPIMAGE) -> tuple[dict, list]:
     """Download asset from the fake releases: ({"path": ...} or {"reason": ...}, progress reports)."""
-    job = UpdateDownload(version, asset, folder, "VideoSpaceSaver/test")
+    job = UpdateDownload(version, asset, folder, "Premo/test")
     outcome: dict = {}
     progress: list = []
     job.ready.connect(lambda path: outcome.update(path=path))
@@ -159,27 +159,30 @@ def download(folder: Path, version: str = "9.0.0", asset: str = APPIMAGE) -> tup
 
 
 def test_tells_how_a_copy_was_installed(tmp_path: Path) -> None:
-    installed, portable = tmp_path / "Programs" / "Video Space Saver", tmp_path / "portable"
-    for folder in (installed, portable):
+    installed, portable = tmp_path / "Programs" / "Premo", tmp_path / "portable"
+    renamed = tmp_path / "Programs" / "Video Space Saver"  # updated from before the rename: same folder
+    for folder in (installed, portable, renamed):
         folder.mkdir(parents=True)
-    (installed / "unins000.exe").write_bytes(b"")
-    appimage = tmp_path / "VideoSpaceSaver-x86_64.AppImage"
+    for folder in (installed, renamed):
+        (folder / "unins000.exe").write_bytes(b"")
+    appimage = tmp_path / "Premo-x86_64.AppImage"
     appimage.write_bytes(b"")
-    deb_program = PurePosixPath("/opt/video-space-saver/VideoSpaceSaver")
-    linux_program = PurePosixPath("/home/me/build/VideoSpaceSaver")
+    deb_program = PurePosixPath("/opt/premo/Premo")
+    linux_program = PurePosixPath("/home/me/build/Premo")
     tools = {"pkexec": "/usr/bin/pkexec", "apt-get": "/usr/bin/apt-get"}
 
     def detect(executable, system="linux", environ=None, machine="x86_64", frozen=True, which=tools.get):
         return detect_install(executable, frozen, system, environ or {}, machine, which)
 
-    assert detect(installed / "VideoSpaceSaver.exe", "win32") == Install(
-        "setup", "VideoSpaceSaver-Setup.exe", installed / "VideoSpaceSaver.exe"
+    assert detect(installed / "Premo.exe", "win32") == Install(
+        "setup", "Premo-Setup.exe", installed / "Premo.exe"
     )
-    assert detect(portable / "VideoSpaceSaver.exe", "win32") is None
-    assert detect(installed / "VideoSpaceSaver.exe", "win32", frozen=False) is None  # pipx or source
+    assert detect(renamed / "Premo.exe", "win32") == Install("setup", "Premo-Setup.exe", renamed / "Premo.exe")
+    assert detect(portable / "Premo.exe", "win32") is None
+    assert detect(installed / "Premo.exe", "win32", frozen=False) is None  # pipx or source
     assert detect(linux_program, environ={"APPIMAGE": str(appimage)}) == Install("appimage", APPIMAGE, appimage)
     assert detect(linux_program, environ={"APPIMAGE": str(tmp_path / "gone.AppImage")}) is None
-    assert detect(deb_program) == Install("deb", "VideoSpaceSaver-amd64.deb", Path(deb_program))
+    assert detect(deb_program) == Install("deb", "Premo-amd64.deb", Path(deb_program))
     assert detect(deb_program, which={"apt-get": "/usr/bin/apt-get"}.get) is None  # no pkexec to ask for a password
     assert detect(linux_program) is None
     for no_releases_for_it in ("aarch64", "riscv64"):  # built from source: updated by hand
@@ -192,8 +195,13 @@ def test_tells_how_a_copy_was_installed(tmp_path: Path) -> None:
 
 def test_reads_checksums() -> None:
     digest = "ab" * 32
-    sums = f"{digest}  VideoSpaceSaver-Setup.exe\n{digest.upper()} *with space.zip\nnot a checksum\n".encode()
-    assert update_signing.parse_sums(sums) == {"VideoSpaceSaver-Setup.exe": digest, "with space.zip": digest}
+    sums = f"{digest}  Premo-Setup.exe\n{digest.upper()} *with space.zip\nnot a checksum\n".encode()
+    assert update_signing.parse_sums(sums) == {"Premo-Setup.exe": digest, "with space.zip": digest}
+
+
+def test_signatures_still_cover_the_old_name() -> None:
+    # Copies of Video Space Saver 1.8.0 and older check exactly this before they install Premo.
+    assert update_signing.signed_message("v9.0.0", b"checksums\n") == b"Video Space Saver v9.0.0\nchecksums\n"
 
 
 def test_a_signature_covers_the_tag_and_the_checksums(key: str) -> None:
@@ -218,7 +226,7 @@ def test_the_real_key_checks_its_own_signature() -> None:
 
 
 def test_downloads_and_checks_an_update(releases: FakeReleases, key: str, tmp_path: Path) -> None:
-    releases.publish("9.0.0", {APPIMAGE: NEW_APP, "VideoSpaceSaver-Setup.exe": b"another file"}, key)
+    releases.publish("9.0.0", {APPIMAGE: NEW_APP, "Premo-Setup.exe": b"another file"}, key)
 
     outcome, progress = download(tmp_path / "updates")
 
@@ -235,7 +243,7 @@ def test_downloads_and_checks_an_update(releases: FakeReleases, key: str, tmp_pa
         ("damaged", "doesn't match its checksum"),
         ("signed by someone else", "signature doesn't match"),
         ("signed for an older release", "signature doesn't match"),
-        ("not in the release", "has no VideoSpaceSaver-x86_64.AppImage"),
+        ("not in the release", "has no Premo-x86_64.AppImage"),
         ("unsigned", "Couldn't download it"),
     ],
 )
@@ -246,7 +254,7 @@ def test_refuses_a_download_it_cant_trust(
     if problem == "signed by someone else":
         key, _ = new_key()
     if problem == "not in the release":
-        files = {"VideoSpaceSaver-Setup.exe": b"another file"}
+        files = {"Premo-Setup.exe": b"another file"}
     releases.publish("9.0.0", files, key, signed_tag="v8.0.0" if problem == "signed for an older release" else None)
     if problem == "damaged":
         releases.files[f"v9.0.0/{APPIMAGE}"] = NEW_APP + b"!"
@@ -262,7 +270,7 @@ def test_refuses_a_download_it_cant_trust(
 def test_a_cancelled_download_leaves_nothing(releases: FakeReleases, key: str, tmp_path: Path) -> None:
     releases.publish("9.0.0", {APPIMAGE: NEW_APP}, key)
     releases.slow = True
-    job = UpdateDownload("9.0.0", APPIMAGE, tmp_path / "updates", "VideoSpaceSaver/test")
+    job = UpdateDownload("9.0.0", APPIMAGE, tmp_path / "updates", "Premo/test")
     heard, progress = [], []
     for signal in (job.ready, job.failed):
         signal.connect(heard.append)
@@ -280,11 +288,41 @@ def test_a_cancelled_download_leaves_nothing(releases: FakeReleases, key: str, t
     assert not any((tmp_path / "updates").glob("*"))
 
 
+@pytest.mark.parametrize("below", [["cache"], []], ids=["windows", "linux"])
+def test_deletes_the_update_downloaded_before_the_rename(tmp_path: Path, below: list[str]) -> None:
+    # Video Space Saver kept its downloads in a cache folder named after it: on Windows
+    # kitsorfan/Video Space Saver/cache/updates, on Linux kitsorfan/Video Space Saver/updates.
+    org = tmp_path / "kitsorfan"
+    old = Path(org, "Video Space Saver", *below, "updates")
+    old.mkdir(parents=True)
+    (old / "Premo-Setup.exe").write_bytes(b"the update that installed Premo")
+    other = org / "Another app" / "updates"
+    other.mkdir(parents=True)
+    (other / "theirs.exe").write_bytes(b"")
+
+    update_install.clean_old_downloads(Path(org, "Premo", *below), "Premo")
+
+    assert sorted(p.name for p in org.iterdir()) == ["Another app"]
+    assert (other / "theirs.exe").exists()
+
+
+def test_keeps_the_old_folder_while_it_holds_more(tmp_path: Path) -> None:
+    old = tmp_path / "kitsorfan" / "Video Space Saver"
+    (old / "updates").mkdir(parents=True)
+    (old / "updates" / "Premo-x86_64.AppImage").write_bytes(b"")
+    (old / "something else").write_bytes(b"")
+
+    update_install.clean_old_downloads(tmp_path / "kitsorfan" / "Premo", "Premo")
+    update_install.clean_old_downloads(tmp_path / "cache", "Premo")  # not named after the app: left alone
+
+    assert sorted(p.name for p in old.iterdir()) == ["something else"]
+
+
 # ---------------------------------------------------------------- installing
 
 
 def appimage_at(folder: Path) -> Path:
-    path = folder / "My Video Space Saver.AppImage"  # the user may have renamed it
+    path = folder / "My Premo.AppImage"  # the user may have renamed it
     path.write_bytes(b"the old version")
     path.chmod(0o755)
     return path
@@ -301,7 +339,7 @@ def test_swaps_in_the_new_appimage(tmp_path: Path) -> None:
     assert target.read_bytes() == NEW_APP
     if os.name == "posix":
         assert target.stat().st_mode & stat.S_IXUSR
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["My Video Space Saver.AppImage", "cache"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["My Premo.AppImage", "cache"]
 
 
 def test_swaps_in_the_new_appimage_from_another_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -324,17 +362,17 @@ def test_swaps_in_the_new_appimage_from_another_disk(tmp_path: Path, monkeypatch
 
 
 def test_installers_wait_for_the_app_to_close(tmp_path: Path) -> None:
-    program = tmp_path / "VideoSpaceSaver.exe"
+    program = tmp_path / "Premo.exe"
     program.write_bytes(b"the old version")
-    install_now(Install("setup", "VideoSpaceSaver-Setup.exe", program), tmp_path / "setup.exe")
+    install_now(Install("setup", "Premo-Setup.exe", program), tmp_path / "setup.exe")
     assert program.read_bytes() == b"the old version"
 
 
 def test_restart_commands(tmp_path: Path) -> None:
     local = tmp_path / "AppData" / "Local"
-    mine = Install("setup", "VideoSpaceSaver-Setup.exe", local / "Programs" / "Video Space Saver" / "VideoSpaceSaver.exe")
-    everyones = Install("setup", "VideoSpaceSaver-Setup.exe", tmp_path / "Program Files" / "VideoSpaceSaver.exe")
-    setup = tmp_path / "VideoSpaceSaver-Setup.exe"
+    mine = Install("setup", "Premo-Setup.exe", local / "Programs" / "Premo" / "Premo.exe")
+    everyones = Install("setup", "Premo-Setup.exe", tmp_path / "Program Files" / "Premo.exe")
+    setup = tmp_path / "Premo-Setup.exe"
     environ = {"LOCALAPPDATA": str(local)}
 
     command = restart_command(mine, setup, environ)
@@ -342,10 +380,10 @@ def test_restart_commands(tmp_path: Path) -> None:
     assert {"/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/CURRENTUSER", "/RELAUNCH=1"} <= set(command)
     assert "/ALLUSERS" in restart_command(everyones, setup, environ)
 
-    appimage = tmp_path / "VideoSpaceSaver.AppImage"
+    appimage = tmp_path / "Premo.AppImage"
     assert restart_command(Install("appimage", APPIMAGE, appimage), tmp_path / "new", {}) == [str(appimage)]
 
-    deb, program = tmp_path / "VideoSpaceSaver-amd64.deb", Path("/opt/video-space-saver/VideoSpaceSaver")
+    deb, program = tmp_path / "Premo-amd64.deb", Path("/opt/premo/Premo")
     command = restart_command(Install("deb", deb.name, program), deb, {})
     assert command[:2] == ["sh", "-c"] and "pkexec apt-get install" in command[2]
     assert command[-2:] == [str(deb), str(program)]
@@ -355,8 +393,8 @@ def test_starts_the_restart_on_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
     started = []
     if sys.platform == "win32":
         monkeypatch.setattr(os, "startfile", lambda *args: started.append(args))
-        update_install.start_detached([r"C:\cache\Setup.exe", "/SILENT", "/DIR=C:\\Video Space Saver"], {})
-        assert started == [(r"C:\cache\Setup.exe", "open", '/SILENT "/DIR=C:\\Video Space Saver"')]
+        update_install.start_detached([r"C:\cache\Setup.exe", "/SILENT", "/DIR=C:\\Program Files\\Premo"], {})
+        assert started == [(r"C:\cache\Setup.exe", "open", '/SILENT "/DIR=C:\\Program Files\\Premo"')]
     else:
         monkeypatch.setattr(update_install.subprocess, "Popen", lambda command, **options: started.append((command, options)))
         update_install.start_detached(["/apps/New.AppImage"], {"APPIMAGE": "/apps/Old.AppImage", "HOME": "/home/me"})

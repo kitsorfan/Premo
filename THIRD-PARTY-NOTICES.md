@@ -1,20 +1,20 @@
 # Third-party notices
 
-Video Space Saver's own code is under the [MIT License](LICENSE). The ready-to-run downloads (the Windows installer and zip, the AppImage and the .deb package) also contain the third-party software below, each under its own license. In an installed copy, the license texts are in the `licenses` folder next to the program.
+Premo's own code is under the [MIT License](LICENSE). The ready-to-run downloads (the Windows installer and zip, the AppImage and the .deb package) also contain the third-party software below, each under its own license. In an installed copy, the license texts are in the `licenses` folder next to the program.
 
 ## FFmpeg
 
-The downloads include a copy of the FFmpeg program (`ffmpeg.exe` on Windows, `ffmpeg` on Linux). Video Space Saver runs it as a separate program to read and encode videos.
+The downloads include a copy of the FFmpeg program (`ffmpeg.exe` on Windows, `ffmpeg` on Linux). Premo runs it as a separate program to read and encode videos.
 
 - Copyright © the FFmpeg developers, <https://ffmpeg.org>.
 - This build of FFmpeg is licensed under the **GNU General Public License, version 3** (`GPL-3.0.txt`), because it includes GPL libraries such as x264 and x265.
 - `FFmpeg-build.txt` records the exact version and build configuration of the bundled copy.
 - The build comes from the [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) Python package. On Windows it is a [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) build.
-- FFmpeg's source code: <https://ffmpeg.org/download.html>. For the complete source code of the FFmpeg build in a particular release of Video Space Saver, [open an issue](https://github.com/kitsorfan/VideoSpaceSaver/issues); it will be provided for at least three years after that release.
+- FFmpeg's source code: <https://ffmpeg.org/download.html>. For the complete source code of the FFmpeg build in a particular release of Premo, [open an issue](https://github.com/kitsorfan/Premo/issues); it will be provided for at least three years after that release.
 
 ## libjpeg-turbo (jpegtran)
 
-The downloads include a copy of the jpegtran program (`jpegtran.exe` with `jpeg62.dll` on Windows, `jpegtran` with `libjpeg.so.62` on Linux), from libjpeg-turbo's official build. Video Space Saver runs it as a separate program to make JPEGs smaller without changing a pixel.
+The downloads include a copy of the jpegtran program (`jpegtran.exe` with `jpeg62.dll` on Windows, `jpegtran` with `libjpeg.so.62` on Linux), from libjpeg-turbo's official build. Premo runs it as a separate program to make JPEGs smaller without changing a pixel.
 
 - This software is based in part on the work of the Independent JPEG Group.
 - Copyright © the libjpeg-turbo project and the Independent JPEG Group.
@@ -54,7 +54,7 @@ The program's launcher is PyInstaller's bootloader.
 
 ## imageio-ffmpeg
 
-Supplies the FFmpeg program above, and finds FFmpeg when Video Space Saver runs from source.
+Supplies the FFmpeg program above, and finds FFmpeg when Premo runs from source.
 
 - Copyright © imageio contributors.
 - Licensed under the **BSD 2-Clause License** (`imageio-ffmpeg-LICENSE`).

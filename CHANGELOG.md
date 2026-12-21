@@ -1,6 +1,14 @@
 # Changelog
 
-All notable changes to Video Space Saver. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+All notable changes to Premo, called Video Space Saver up to 1.8.0. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Changed
+
+- **Video Space Saver is now Premo**, Latin for "I press": the app shrinks photos and whole folders too, not only videos. It has a new icon, a folder of photos and videos squeezed between the old chevrons, now orange on graphite, and the app's blue buttons and highlights are orange to match. Your settings carry over.
+- Video Space Saver updates itself to Premo, as it would to any new version. On Windows, Premo takes its place in the same folder, and in the Start menu, on the desktop and in **Send to**. On Linux, the .deb package is now `premo`, which replaces `video-space-saver`: start it with `premo`. The AppImage keeps its file name. The portable zip and pipx copies don't update themselves: download Premo, or run `pipx uninstall video-space-saver`, then `pipx install git+https://github.com/kitsorfan/Premo`.
+- The downloads are now `Premo-Setup.exe`, `Premo-Windows-portable.zip`, `Premo-x86_64.AppImage` and `Premo-amd64.deb`, from [github.com/kitsorfan/Premo](https://github.com/kitsorfan/Premo). Each release also has the installer, the AppImage and the .deb under their old names, for copies of Video Space Saver to update themselves.
 
 ## [1.8.0] - 2026-12-21
 
@@ -131,13 +139,14 @@ The first public release.
 - Linux: an AppImage for any distribution, and a .deb package for Ubuntu, Debian and their relatives.
 - FFmpeg is included in every download.
 
-[1.8.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.8.0
-[1.7.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.7.0
-[1.6.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.6.0
-[1.5.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.5.0
-[1.4.1]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.4.1
-[1.4.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.4.0
-[1.3.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.3.0
-[1.2.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.2.0
-[1.1.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.1.0
-[1.0.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.0.0
+[Unreleased]: https://github.com/kitsorfan/Premo/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.8.0
+[1.7.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.7.0
+[1.6.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.6.0
+[1.5.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.5.0
+[1.4.1]: https://github.com/kitsorfan/Premo/releases/tag/v1.4.1
+[1.4.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.4.0
+[1.3.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.3.0
+[1.2.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.2.0
+[1.1.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.1.0
+[1.0.0]: https://github.com/kitsorfan/Premo/releases/tag/v1.0.0

@@ -2,7 +2,7 @@
 
 How depends on how this copy was installed (see this_install):
 
-- Windows installer: once the app has closed, the new VideoSpaceSaver-Setup.exe runs silently,
+- Windows installer: once the app has closed, the new Premo-Setup.exe runs silently,
   and starts the app again (/RELAUNCH=1, in installer.iss).
 - AppImage: the new AppImage takes the old one's place, and starts once the app has closed.
 - .deb: once the app has closed, apt installs the new package after the system asks for a
@@ -26,16 +26,16 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import BinaryIO, Callable, Mapping
 
-from PySide6.QtCore import QObject, QStandardPaths, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QStandardPaths, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 import update_signing
 from translations import tr
 
-DOWNLOAD_URL = "https://github.com/kitsorfan/VideoSpaceSaver/releases/download/{tag}/{name}"
+DOWNLOAD_URL = "https://github.com/kitsorfan/Premo/releases/download/{tag}/{name}"
 TIMEOUT_MS = 30_000  # a download fails after this long with nothing received
 MAX_SMALL_FILE = 64 * 1024  # SHA256SUMS.txt and its signature are a few hundred bytes
-PACKAGE_NAME = "video-space-saver"  # the .deb package, installed in /opt/video-space-saver
+PACKAGE_NAME = "premo"  # the .deb package, installed in /opt/premo
 # Machine type -> (AppImage architecture, Debian architecture), as build.py names them, for the
 # architectures that releases have packages for. Copies built for others open the release's page.
 RELEASED_LINUX_ARCHES = {
@@ -43,6 +43,7 @@ RELEASED_LINUX_ARCHES = {
     "amd64": ("x86_64", "amd64"),
 }
 APPIMAGE_VARIABLES = ("APPIMAGE", "APPDIR", "ARGV0", "OWD")  # the running AppImage's: the next one sets its own
+OLD_APP_NAMES = ("Video Space Saver",)  # the app's names before: its cache folder was named after them
 
 
 @dataclass(frozen=True)
@@ -67,16 +68,16 @@ def detect_install(
         return None  # pipx or source
     if system == "win32":
         if Path(executable.parent, "unins000.exe").is_file():  # Inno Setup's uninstaller: an installed copy
-            return Install("setup", "VideoSpaceSaver-Setup.exe", Path(executable))
+            return Install("setup", "Premo-Setup.exe", Path(executable))
         return None  # the portable zip
     if not system.startswith("linux") or machine.lower() not in RELEASED_LINUX_ARCHES:
         return None
     appimage_arch, deb_arch = RELEASED_LINUX_ARCHES[machine.lower()]
     appimage = environ.get("APPIMAGE")
     if appimage and Path(appimage).is_file():
-        return Install("appimage", f"VideoSpaceSaver-{appimage_arch}.AppImage", Path(appimage))
+        return Install("appimage", f"Premo-{appimage_arch}.AppImage", Path(appimage))
     if executable.parts[:3] == ("/", "opt", PACKAGE_NAME) and which("pkexec") and which("apt-get"):
-        return Install("deb", f"VideoSpaceSaver-{deb_arch}.deb", Path(executable))
+        return Install("deb", f"Premo-{deb_arch}.deb", Path(executable))
     return None
 
 
@@ -92,8 +93,39 @@ def download_folder() -> Path:
 
 
 def clean_downloads() -> None:
-    """Delete downloaded updates: installed ones, and any that never were."""
-    folder = download_folder()
+    """Delete downloaded updates: installed ones, and any that never were.
+
+    Also the last one the app downloaded under its old name, which installed this version.
+    """
+    _empty(download_folder())
+    cache = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation))
+    clean_old_downloads(cache, QCoreApplication.applicationName())
+
+
+def clean_old_downloads(cache: Path, app_name: str) -> None:
+    """Delete the updates downloaded under the app's old names, and their folders once they're empty.
+
+    cache is the app's cache folder, which is named after app_name: such as
+    AppData/Local/kitsorfan/Premo/cache on Windows, or .cache/kitsorfan/Premo on Linux.
+    """
+    if app_name not in cache.parts:
+        return
+    at = len(cache.parts) - 1 - cache.parts[::-1].index(app_name)
+    for old_name in OLD_APP_NAMES:
+        app_folder = Path(*cache.parts[:at], old_name)
+        folder = Path(app_folder, *cache.parts[at + 1 :], "updates")
+        _empty(folder)
+        while True:
+            try:
+                folder.rmdir()
+            except OSError:
+                break  # not empty, or not there
+            if folder == app_folder:
+                break
+            folder = folder.parent
+
+
+def _empty(folder: Path) -> None:
     for path in folder.iterdir() if folder.is_dir() else []:
         try:
             path.unlink()
@@ -202,8 +234,8 @@ class UpdateDownload(QObject):
         if not genuine:
             self._fail(
                 tr(
-                    "Version {version}'s signature doesn't match, so it may not come from Video Space Saver's "
-                    "own releases. Nothing was installed.",
+                    "Version {version}'s signature doesn't match, so it may not come from Premo's own releases. "
+                    "Nothing was installed.",
                     version=self.version,
                 )
             )

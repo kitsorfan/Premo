@@ -20,6 +20,7 @@ import re
 UPDATE_KEYS = ("QC17mpowwQdB/YYPnOWJMk64qRJEbx8Ex/nsZLCuB9A=",)
 
 # Signed with the first key, so a packaged build can prove at start-up that checking signatures works.
+# It has the app's old name, Video Space Saver: changing it would need a new signature.
 SELF_TEST_MESSAGE = b"Video Space Saver: update signatures work"
 SELF_TEST_SIGNATURE = "bs5SYZTDqnJ6MST7lGVNhLJe+kCJcPRvFWt6slcQeqWYDsWXHxHYnzSDU7xTfRmrKEO8229OCHrapULQLEbGCw=="
 
@@ -28,7 +29,11 @@ SIGNATURE_NAME = "SHA256SUMS.txt.sig"
 
 
 def signed_message(tag: str, sums: bytes) -> bytes:
-    """What the signature covers: the release's tag, such as "v1.5.0", then SHA256SUMS.txt."""
+    """What the signature covers: the release's tag, such as "v1.5.0", then SHA256SUMS.txt.
+
+    It starts with the app's old name, Video Space Saver, as copies of 1.8.0 and older expect: with
+    the new name, they would turn every update down.
+    """
     return f"Video Space Saver {tag}\n".encode() + sums
 
 

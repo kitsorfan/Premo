@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Video Space Saver with FFmpeg and jpegtran inside: an installer and a portable zip on
+"""Build Premo with FFmpeg and jpegtran inside: an installer and a portable zip on
 Windows, an AppImage and a .deb package on Linux.
 
 One-time setup, from this folder:
@@ -14,14 +14,14 @@ Then, for every build, run this script with that Python:
     Linux:    .venv/bin/python build.py
 
 On 64-bit Windows it makes, in dist\\:
-    VideoSpaceSaver\\VideoSpaceSaver.exe    the app, as a folder (starts in about a second)
-    VideoSpaceSaver-Windows-portable.zip   that folder, zipped, to run without installing
-    VideoSpaceSaver-Setup.exe              the installer, if Inno Setup 6 is installed
+    Premo\\Premo.exe                the app, as a folder (starts in about a second)
+    Premo-Windows-portable.zip     that folder, zipped, to run without installing
+    Premo-Setup.exe                the installer, if Inno Setup 6 is installed
 
 On Linux it makes, in dist/:
-    VideoSpaceSaver/VideoSpaceSaver        the app, as a folder
-    VideoSpaceSaver-x86_64.AppImage        if appimagetool is on PATH or named by $APPIMAGETOOL
-    VideoSpaceSaver-amd64.deb              if dpkg-deb is installed (Debian, Ubuntu, Mint, ...)
+    Premo/Premo                    the app, as a folder
+    Premo-x86_64.AppImage          if appimagetool is on PATH or named by $APPIMAGETOOL
+    Premo-amd64.deb                if dpkg-deb is installed (Debian, Ubuntu, Mint, ...)
 
     build.py --onefile
 
@@ -59,9 +59,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
-EXE_NAME = "VideoSpaceSaver"
-PACKAGE_NAME = "video-space-saver"  # on Linux: the .deb package, its command and the .desktop file
-HOMEPAGE = "https://github.com/kitsorfan/VideoSpaceSaver"
+APP_NAME = "Premo"
+EXE_NAME = "Premo"
+PACKAGE_NAME = "premo"  # on Linux: the .deb package, its command and the .desktop file
+# The app was called Video Space Saver up to 1.8.0: the .deb takes that package's place.
+OLD_EXE_NAME, OLD_PACKAGE_NAME = "VideoSpaceSaver", "video-space-saver"
+HOMEPAGE = "https://github.com/kitsorfan/Premo"
 AUTHOR = "Kitsos Orfanopoulos"
 MAINTAINER = f"{AUTHOR} <16962623+kitsorfan@users.noreply.github.com>"
 SUMMARY = "Make videos and photos smaller while keeping them looking the same"
@@ -277,12 +280,12 @@ def write_version_info(dest: Path, version: str) -> None:
   kids=[
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', '{AUTHOR}'),
-      StringStruct('FileDescription', 'Video Space Saver'),
+      StringStruct('FileDescription', '{APP_NAME}'),
       StringStruct('FileVersion', '{version}'),
       StringStruct('InternalName', '{EXE_NAME}'),
       StringStruct('LegalCopyright', 'MIT License, {AUTHOR}'),
       StringStruct('OriginalFilename', '{EXE_NAME}.exe'),
-      StringStruct('ProductName', 'Video Space Saver'),
+      StringStruct('ProductName', '{APP_NAME}'),
       StringStruct('ProductVersion', '{version}')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
@@ -320,7 +323,7 @@ def collect_licenses(dest: Path, ffmpeg: Path) -> None:
         return subprocess.run([str(ffmpeg), "-hide_banner", *args], capture_output=True, text=True).stdout.strip()
 
     (dest / "FFmpeg-build.txt").write_text(
-        "The FFmpeg program bundled with Video Space Saver, as it describes itself.\n"
+        f"The FFmpeg program bundled with {APP_NAME}, as it describes itself.\n"
         "See THIRD-PARTY-NOTICES.md for where to get its source code.\n\n"
         f"{ffmpeg_says('-version')}\n\n{ffmpeg_says('-L')}\n",
         encoding="utf-8",
@@ -409,10 +412,10 @@ def desktop_entry(command: str) -> str:
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=Video Space Saver\n"
-        "GenericName=Video Compressor\n"
-        "GenericName[el]=Συμπίεση βίντεο\n"
-        "GenericName[fr]=Compresseur vidéo\n"
+        f"Name={APP_NAME}\n"
+        "GenericName=Video and Photo Compressor\n"
+        "GenericName[el]=Συμπίεση βίντεο και φωτογραφιών\n"
+        "GenericName[fr]=Compresseur de vidéos et de photos\n"
         f"Comment={SUMMARY}\n"
         "Comment[el]=Κάντε τα βίντεο και τις φωτογραφίες μικρότερα, με την ίδια εμφάνιση\n"
         "Comment[fr]=Réduisez vos vidéos et photos, sans changer leur apparence\n"
@@ -464,6 +467,9 @@ def build_deb(app_dir: Path, icons: dict[int, bytes], version: str, arch: str) -
     shutil.copytree(app_dir, root / "opt" / PACKAGE_NAME, symlinks=True)
     (root / "usr" / "bin").mkdir(parents=True)
     (root / "usr" / "bin" / PACKAGE_NAME).symlink_to(f"/opt/{PACKAGE_NAME}/{EXE_NAME}")
+    # Video Space Saver 1.8.0 and older start this once their update is installed.
+    (root / "opt" / OLD_PACKAGE_NAME).mkdir()
+    (root / "opt" / OLD_PACKAGE_NAME / OLD_EXE_NAME).symlink_to(f"/opt/{PACKAGE_NAME}/{EXE_NAME}")
     applications = root / "usr" / "share" / "applications"
     applications.mkdir(parents=True)
     (applications / f"{PACKAGE_NAME}.desktop").write_text(desktop_entry(PACKAGE_NAME), encoding="utf-8")
@@ -483,12 +489,16 @@ def build_deb(app_dir: Path, icons: dict[int, bytes], version: str, arch: str) -
         f"Maintainer: {MAINTAINER}\n"
         f"Installed-Size: {installed_kb}\n"
         f"Depends: {', '.join(DEB_DEPENDS)}\n"
+        f"Conflicts: {OLD_PACKAGE_NAME}\n"
+        f"Replaces: {OLD_PACKAGE_NAME}\n"
         f"Homepage: {HOMEPAGE}\n"
         f"Description: {SUMMARY}\n"
         " Drag videos, photos or folders onto the window, pick a quality and press Start.\n"
-        " Video Space Saver re-encodes videos to H.265 (HEVC) or AV1 with its own copy\n"
-        " of FFmpeg, on an NVIDIA graphics card when there is one. Photos become smaller\n"
-        " JPEGs or AVIFs, or smaller JPEGs and PNGs with exactly the same pixels.\n",
+        f" {APP_NAME} re-encodes videos to H.265 (HEVC) or AV1 with its own copy of\n"
+        " FFmpeg, on an NVIDIA graphics card when there is one. Photos become smaller\n"
+        " JPEGs or AVIFs, or smaller JPEGs and PNGs with exactly the same pixels.\n"
+        " .\n"
+        f" {APP_NAME} was called Video Space Saver up to version 1.8.0, and replaces it.\n",
         encoding="utf-8",
     )
 
@@ -526,7 +536,7 @@ def package_linux(app_dir: Path, version: str) -> list[Path]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build Video Space Saver for this computer's system.")
+    parser = argparse.ArgumentParser(description=f"Build {APP_NAME} for this computer's system.")
     parser.add_argument(
         "--onefile", action="store_true", help="one portable executable instead of a folder and packages (slow to start on Windows)"
     )

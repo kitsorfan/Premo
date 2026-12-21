@@ -50,8 +50,8 @@ TRANSLATIONS = {
         "Μία φορά την ημέρα, ρωτά το GitHub ποια είναι η νεότερη έκδοση και δείχνει ένα κουμπί\n"
         "στο κάτω μέρος του παραθύρου όταν υπάρχει νεότερη. Δεν στέλνεται τίποτε άλλο."
     ),
-    "The download is only installed if it's signed by Video Space Saver's own releases.": (
-        "Η λήψη εγκαθίσταται μόνο αν φέρει την υπογραφή των εκδόσεων του ίδιου του Video Space Saver."
+    "The download is only installed if it's signed by Premo's own releases.": (
+        "Η λήψη εγκαθίσταται μόνο αν φέρει την υπογραφή των εκδόσεων του ίδιου του Premo."
     ),
     "lossless JPEG": "JPEG χωρίς απώλειες",
     "lossless PNG": "PNG χωρίς απώλειες",
@@ -223,14 +223,14 @@ TRANSLATIONS = {
     "Couldn't check for updates": "Ο έλεγχος για ενημερώσεις απέτυχε",
     "Up to date": "Ενημερωμένο",
     # ---- updating
-    "Video Space Saver closes, installs version {version}, and opens again.": (
-        "Το Video Space Saver κλείνει, εγκαθιστά την έκδοση {version} και ανοίγει ξανά."
+    "Premo closes, installs version {version}, and opens again.": (
+        "Το Premo κλείνει, εγκαθιστά την έκδοση {version} και ανοίγει ξανά."
     ),
     "Your AppImage is replaced with version {version}, and the app opens again.": (
         "Το AppImage σας αντικαθίσταται με την έκδοση {version} και η εφαρμογή ανοίγει ξανά."
     ),
-    "Video Space Saver closes and asks for your password to install version {version}, then opens again.": (
-        "Το Video Space Saver κλείνει και ζητά τον κωδικό σας για να εγκαταστήσει την έκδοση {version}, και μετά ανοίγει ξανά."
+    "Premo closes and asks for your password to install version {version}, then opens again.": (
+        "Το Premo κλείνει και ζητά τον κωδικό σας για να εγκαταστήσει την έκδοση {version}, και μετά ανοίγει ξανά."
     ),
     "Update {app}": "Ενημέρωση του {app}",
     "You have version {version}.": "Έχετε την έκδοση {version}.",
@@ -390,8 +390,8 @@ TRANSLATIONS = {
     ),
     "System ({language})": "Σύστημα ({language})",
     # Names the language it's written in.
-    "Video Space Saver will be in English the next time you open it.": (
-        "Το Video Space Saver θα είναι στα ελληνικά την επόμενη φορά που θα το ανοίξετε."
+    "Premo will be in English the next time you open it.": (
+        "Το Premo θα είναι στα ελληνικά την επόμενη φορά που θα το ανοίξετε."
     ),
     # ---- settings hints
     "AV1 needs the NVIDIA GPU: set the encoder to Automatic or NVIDIA GPU.": (
@@ -731,10 +731,10 @@ TRANSLATIONS = {
     "This copy can't check signatures, as the cryptography package is missing.": (
         "Αυτό το αντίγραφο δεν μπορεί να ελέγξει υπογραφές, καθώς λείπει το πακέτο cryptography."
     ),
-    "Version {version}'s signature doesn't match, so it may not come from Video Space Saver's own releases. "
+    "Version {version}'s signature doesn't match, so it may not come from Premo's own releases. "
     "Nothing was installed.": (
         "Η υπογραφή της έκδοσης {version} δεν ταιριάζει, οπότε ίσως δεν προέρχεται από τις εκδόσεις του ίδιου του "
-        "Video Space Saver. Δεν εγκαταστάθηκε τίποτα."
+        "Premo. Δεν εγκαταστάθηκε τίποτα."
     ),
     "Version {version} has no {file} to install.": "Η έκδοση {version} δεν έχει {file} για εγκατάσταση.",
     "Couldn't save it in {folder}: {error}": "Δεν αποθηκεύτηκε στο {folder}: {error}",

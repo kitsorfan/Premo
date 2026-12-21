@@ -1,4 +1,4 @@
-"""Find out whether a newer Video Space Saver has been released, by asking GitHub about once a day.
+"""Find out whether a newer Premo has been released, by asking GitHub about once a day.
 
 Only the newest release's version number and notes are fetched. Nothing about the computer or its
 videos is sent. update_install installs a newer version, when asked to.
@@ -16,7 +16,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 
 from translations import tr
 
-REPO = "kitsorfan/VideoSpaceSaver"
+REPO = "kitsorfan/Premo"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 CHECK_EVERY = 24 * 3600  # seconds between automatic checks
@@ -124,7 +124,7 @@ class Updates(QObject):
         super().__init__(parent)
         self.current_version = current_version
         self.settings = settings
-        self.checker = UpdateChecker(f"VideoSpaceSaver/{current_version}", url, self)
+        self.checker = UpdateChecker(f"Premo/{current_version}", url, self)
         self.checker.checked.connect(self._on_checked)
         self.checker.failed.connect(self._on_failed)
         self.error = ""  # why the last check failed, if it did

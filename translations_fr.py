@@ -51,8 +51,8 @@ TRANSLATIONS = {
         "Une fois par jour, demande à GitHub quelle est la dernière version, et affiche un bouton\n"
         "en bas de la fenêtre s'il y en a une plus récente. Rien d'autre n'est envoyé."
     ),
-    "The download is only installed if it's signed by Video Space Saver's own releases.": (
-        "Le téléchargement n'est installé que s'il est signé par les versions officielles de Video Space Saver."
+    "The download is only installed if it's signed by Premo's own releases.": (
+        "Le téléchargement n'est installé que s'il est signé par les versions officielles de Premo."
     ),
     "lossless JPEG": "JPEG sans perte",
     "lossless PNG": "PNG sans perte",
@@ -225,14 +225,14 @@ TRANSLATIONS = {
     "Couldn't check for updates": "Impossible de rechercher des mises à jour",
     "Up to date": "À jour",
     # ---- updating
-    "Video Space Saver closes, installs version {version}, and opens again.": (
-        "Video Space Saver se ferme, installe la version {version}, puis se rouvre."
+    "Premo closes, installs version {version}, and opens again.": (
+        "Premo se ferme, installe la version {version}, puis se rouvre."
     ),
     "Your AppImage is replaced with version {version}, and the app opens again.": (
         "Votre AppImage est remplacée par la version {version}, puis l'application se rouvre."
     ),
-    "Video Space Saver closes and asks for your password to install version {version}, then opens again.": (
-        "Video Space Saver se ferme et demande votre mot de passe pour installer la version {version}, puis se rouvre."
+    "Premo closes and asks for your password to install version {version}, then opens again.": (
+        "Premo se ferme et demande votre mot de passe pour installer la version {version}, puis se rouvre."
     ),
     "Update {app}": "Mettre à jour {app}",
     "You have version {version}.": "Vous avez la version {version}.",
@@ -395,8 +395,8 @@ TRANSLATIONS = {
     ),
     "System ({language})": "Système ({language})",
     # Names the language it's written in.
-    "Video Space Saver will be in English the next time you open it.": (
-        "Video Space Saver sera en français la prochaine fois que vous l'ouvrirez."
+    "Premo will be in English the next time you open it.": (
+        "Premo sera en français la prochaine fois que vous l'ouvrirez."
     ),
     # ---- settings hints
     "AV1 needs the NVIDIA GPU: set the encoder to Automatic or NVIDIA GPU.": (
@@ -733,10 +733,10 @@ TRANSLATIONS = {
     "This copy can't check signatures, as the cryptography package is missing.": (
         "Cette copie ne peut pas vérifier les signatures, car le paquet cryptography manque."
     ),
-    "Version {version}'s signature doesn't match, so it may not come from Video Space Saver's own releases. "
+    "Version {version}'s signature doesn't match, so it may not come from Premo's own releases. "
     "Nothing was installed.": (
         "La signature de la version {version} ne correspond pas : elle ne vient peut-être pas des versions officielles "
-        "de Video Space Saver. Rien n'a été installé."
+        "de Premo. Rien n'a été installé."
     ),
     "Version {version} has no {file} to install.": "La version {version} n'a pas de {file} à installer.",
     "Couldn't save it in {folder}: {error}": "Impossible de l'enregistrer dans {folder} : {error}",

@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "video-space-saver"
+name = "premo"
 dynamic = ["version"]
 description = "Make videos and photos smaller while keeping them looking the same: H.265 and AV1 videos, on the NVIDIA GPU or the CPU, and JPEG, AVIF or lossless photos."
 readme = "README.md"
@@ -34,13 +34,13 @@ build = ["pyinstaller>=6.11"]
 test = ["pytest>=8"]
 
 [project.urls]
-Homepage = "https://github.com/kitsorfan/VideoSpaceSaver"
-Download = "https://github.com/kitsorfan/VideoSpaceSaver/releases/latest"
-Issues = "https://github.com/kitsorfan/VideoSpaceSaver/issues"
-Changelog = "https://github.com/kitsorfan/VideoSpaceSaver/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/kitsorfan/Premo"
+Download = "https://github.com/kitsorfan/Premo/releases/latest"
+Issues = "https://github.com/kitsorfan/Premo/issues"
+Changelog = "https://github.com/kitsorfan/Premo/blob/main/CHANGELOG.md"
 
 [project.gui-scripts]
-video-space-saver = "video_compressor_app:main"
+premo = "video_compressor_app:main"
 
 [project.scripts]
 compress-video = "compress_mp4:main"

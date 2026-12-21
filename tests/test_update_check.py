@@ -33,7 +33,7 @@ from update_check import Release, Updates, is_newer, parse_release, version_key 
 
 def release_json(tag: str, **fields) -> bytes:
     """GitHub's answer about the latest release, cut down to what matters."""
-    release = {"tag_name": tag, "name": f"Video Space Saver {tag[1:]}", "draft": False, "prerelease": False}
+    release = {"tag_name": tag, "name": f"Premo {tag[1:]}", "draft": False, "prerelease": False}
     return json.dumps({**release, **fields}).encode()
 
 
@@ -59,7 +59,7 @@ class FakeGitHub:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}/repos/kitsorfan/VideoSpaceSaver/releases/latest"
+        self.url = f"http://127.0.0.1:{self.server.server_port}/repos/kitsorfan/Premo/releases/latest"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self) -> None:
@@ -133,7 +133,7 @@ def test_reads_the_release_from_githubs_answer() -> None:
     release = parse_release(release_json("v1.3.0", html_url="https://example.com/elsewhere"))
     assert release == Release("1.3.0")
     # Always GitHub's own page for the release, whatever the answer says.
-    assert release.url == "https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.3.0"
+    assert release.url == "https://github.com/kitsorfan/Premo/releases/tag/v1.3.0"
 
 
 @pytest.mark.parametrize(
@@ -165,8 +165,8 @@ def test_finds_a_newer_version(github: FakeGitHub, settings: QSettings) -> None:
     assert settings.value(update_check.NEWEST_KEY) == "1.3.0"
     assert abs(updates.checked_at - time.time()) < 60
     [request] = github.requests
-    assert request["path"] == "/repos/kitsorfan/VideoSpaceSaver/releases/latest"
-    assert request["user-agent"] == "VideoSpaceSaver/1.2.0"
+    assert request["path"] == "/repos/kitsorfan/Premo/releases/latest"
+    assert request["user-agent"] == "Premo/1.2.0"
     assert request["accept"] == "application/vnd.github+json"
 
 
@@ -264,12 +264,12 @@ def test_window_offers_a_newer_version(window, github: FakeGitHub) -> None:
     assert not window.btn_update.isHidden()
     assert window.btn_update.text() == f"Update available: version {newer}"
     window.btn_update.click()
-    assert window.opened == [f"https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v{newer}"]
+    assert window.opened == [f"https://github.com/kitsorfan/Premo/releases/tag/v{newer}"]
 
     about = app_module.AboutDialog(window.updates, window)
     assert f"Version {newer} is available" in about.update_status.text()
     about.update_status.linkActivated.emit(window.updates.release.url)
-    assert window.opened[-1] == f"https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v{newer}"
+    assert window.opened[-1] == f"https://github.com/kitsorfan/Premo/releases/tag/v{newer}"
 
     about.chk_auto_check.setChecked(False)  # no more reminders
     assert window.btn_update.isHidden()
