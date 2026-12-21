@@ -77,9 +77,9 @@ TRANSLATIONS = {
         "Chaque fichier reçoit une copie plus petite ; vos originaux ne sont jamais modifiés."
     ),
     "Each file is replaced by a smaller version of itself.": "Chaque fichier est remplacé par une version plus petite de lui-même.",
-    "Drop videos, photos or folders here": "Déposez ici des vidéos, des photos ou des dossiers",
-    "Drop videos or folders here": "Déposez ici des vidéos ou des dossiers",
-    "Drop photos or folders here": "Déposez ici des photos ou des dossiers",
+    "Drop videos, photos or folders here": "Choisissez des vidéos, des photos ou des dossiers",
+    "Drop videos or folders here": "Choisissez des vidéos ou des dossiers",
+    "Drop photos or folders here": "Choisissez des photos ou des dossiers",
     "MP4, MOV, MKV, AVI, MTS, WebM and more; JPEG and PNG photos. Folders include their subfolders.": (
         "MP4, MOV, MKV, AVI, MTS, WebM et plus ; photos JPEG et PNG. Les dossiers incluent leurs sous-dossiers."
     ),
@@ -370,7 +370,7 @@ TRANSLATIONS = {
         "Désactivé : un fichier dont la copie compressée existe déjà est ignoré.\n"
         "Activé : cette copie est refaite et remplacée."
     ),
-    "Keep the computer awake": "Empêcher la mise en veille",
+    "Keep the computer awake": "Gardez l'ordinateur allumé",
     "Needs systemd-inhibit, which this computer doesn't have.": "Nécessite systemd-inhibit, absent de cet ordinateur.",
     "Open output folder": "Ouvrir le dossier de sortie",
     "Start": "Démarrer",

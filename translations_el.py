@@ -74,9 +74,9 @@ TRANSLATIONS = {
         "Κάθε αρχείο παίρνει ένα μικρότερο αντίγραφο· τα πρωτότυπά σας δεν αλλάζουν ποτέ."
     ),
     "Each file is replaced by a smaller version of itself.": "Κάθε αρχείο αντικαθίσταται από μια μικρότερη έκδοσή του.",
-    "Drop videos, photos or folders here": "Αφήστε εδώ βίντεο, φωτογραφίες ή φακέλους",
-    "Drop videos or folders here": "Αφήστε εδώ βίντεο ή φακέλους",
-    "Drop photos or folders here": "Αφήστε εδώ φωτογραφίες ή φακέλους",
+    "Drop videos, photos or folders here": "Επιλέξτε βίντεο, φωτογραφίες ή φακέλους",
+    "Drop videos or folders here": "Επιλέξτε βίντεο ή φακέλους",
+    "Drop photos or folders here": "Επιλέξτε φωτογραφίες ή φακέλους",
     "MP4, MOV, MKV, AVI, MTS, WebM and more; JPEG and PNG photos. Folders include their subfolders.": (
         "MP4, MOV, MKV, AVI, MTS, WebM και άλλα· φωτογραφίες JPEG και PNG. Οι φάκελοι περιλαμβάνουν τους υποφακέλους τους."
     ),
@@ -365,7 +365,7 @@ TRANSLATIONS = {
         "Ανενεργό: ένα αρχείο του οποίου το συμπιεσμένο αντίγραφο υπάρχει ήδη παραλείπεται.\n"
         "Ενεργό: το αντίγραφο φτιάχνεται ξανά και αντικαθίσταται."
     ),
-    "Keep the computer awake": "Αποτροπή αναστολής λειτουργίας",
+    "Keep the computer awake": "Κρατήστε τον υπολογιστή ανοιχτό",
     "Needs systemd-inhibit, which this computer doesn't have.": "Χρειάζεται το systemd-inhibit, που δεν υπάρχει σε αυτόν τον υπολογιστή.",
     "Open output folder": "Άνοιγμα φακέλου εξόδου",
     "Start": "Έναρξη",
