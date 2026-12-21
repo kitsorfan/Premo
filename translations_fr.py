@@ -234,6 +234,9 @@ TRANSLATIONS = {
     "Premo closes and asks for your password to install version {version}, then opens again.": (
         "Premo se ferme et demande votre mot de passe pour installer la version {version}, puis se rouvre."
     ),
+    "This copy of Premo doesn't update itself: download version {version} from its page on GitHub.": (
+        "Cette copie de Premo ne se met pas à jour toute seule : téléchargez la version {version} depuis sa page sur GitHub."
+    ),
     "Update {app}": "Mettre à jour {app}",
     "You have version {version}.": "Vous avez la version {version}.",
     "What's new": "Nouveautés",

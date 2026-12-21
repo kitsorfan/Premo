@@ -458,6 +458,19 @@ def test_updates_from_inside_the_app(window) -> None:
     assert not shiboken6.isValid(dialog)  # closed, and gone
 
 
+def test_offers_the_update_when_the_app_starts(window) -> None:
+    window.updates.found_at_start.emit(window.updates.release)  # as the check at start-up does
+    dialog = window.update_dialog
+    assert dialog.isVisible()
+    assert not dialog.btn_update.isHidden()
+    assert dialog.btn_update.isDefault()
+    assert "AppImage is replaced with version 9.0.0" in dialog.status.text()
+
+    dialog.btn_update.click()
+    wait_until(lambda: window.started)
+    assert window.install.target.read_bytes() == NEW_APP
+
+
 def test_can_let_the_queue_finish_first(window, monkeypatch: pytest.MonkeyPatch) -> None:
     asked = []
 

@@ -1,4 +1,5 @@
-"""Find out whether a newer Premo has been released, by asking GitHub about once a day.
+"""Find out whether a newer Premo has been released, by asking GitHub each time the app starts, and
+about once a day while it runs.
 
 Only the newest release's version number and notes are fetched. Nothing about the computer or its
 videos is sent. update_install installs a newer version, when asked to.
@@ -20,7 +21,7 @@ REPO = "kitsorfan/Premo"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 CHECK_EVERY = 24 * 3600  # seconds between automatic checks
-FIRST_CHECK_DELAY_MS = 5_000  # after start-up, so the check never holds up the window
+FIRST_CHECK_DELAY_MS = 2_000  # after start-up, so the check never holds up the window
 DUE_CHECK_EVERY_MS = 3600_000  # how often a long-running app sees whether a check is due
 TIMEOUT_MS = 20_000
 
@@ -111,12 +112,14 @@ class UpdateChecker(QObject):
 
 
 class Updates(QObject):
-    """Checks for a newer version when a check is due, and remembers what it found between runs.
+    """Checks for a newer version at start-up and when a check is due, and remembers what it found between runs.
 
-    changed is emitted whenever release, checking or error may have changed.
+    changed is emitted whenever release, checking or error may have changed, and found_at_start when
+    the check at start-up finds a newer version.
     """
 
     changed = Signal()
+    found_at_start = Signal(object)  # Release
 
     def __init__(
         self, current_version: str, settings: QSettings, url: str = LATEST_RELEASE_API, parent: QObject | None = None
@@ -128,6 +131,7 @@ class Updates(QObject):
         self.checker.checked.connect(self._on_checked)
         self.checker.failed.connect(self._on_failed)
         self.error = ""  # why the last check failed, if it did
+        self.at_start = False  # the check at start-up is still to come, or under way
         newest = str(settings.value(NEWEST_KEY, "") or "")
         self.release: Release | None = Release(newest) if is_newer(newest, current_version) else None
         self.timer = QTimer(self)
@@ -155,12 +159,17 @@ class Updates(QObject):
         return self.checker.busy
 
     def start(self) -> None:
-        """Check automatically from now on: soon, and then whenever a day has passed."""
+        """Check automatically from now on: soon, however recent the last check, then whenever a day has passed."""
+        self.at_start = True
         self.timer.start(FIRST_CHECK_DELAY_MS)
 
     def _on_timer(self) -> None:
         self.timer.setInterval(DUE_CHECK_EVERY_MS)
-        self.check_if_due()
+        if self.at_start and self.enabled:
+            self.check()
+        else:  # turned off, or a check asked for in the meantime already answered for start-up
+            self.at_start = False
+            self.check_if_due()
 
     def check_if_due(self) -> None:
         since = time.time() - self.checked_at
@@ -174,12 +183,16 @@ class Updates(QObject):
         self.changed.emit()
 
     def _on_checked(self, release: Release) -> None:
+        at_start, self.at_start = self.at_start, False
         self.settings.setValue(CHECKED_AT_KEY, int(time.time()))
         self.settings.setValue(NEWEST_KEY, release.version)
         self.release = release if is_newer(release.version, self.current_version) else None
         self.error = ""
         self.changed.emit()
+        if at_start and self.release is not None:
+            self.found_at_start.emit(self.release)
 
     def _on_failed(self, reason: str) -> None:
+        self.at_start = False
         self.error = reason
         self.changed.emit()

@@ -1773,6 +1773,7 @@ INSTALL_HINTS = {  # how each kind of install updates itself: see update_install
     "deb": N_("Premo closes and asks for your password to install version {version}, then opens again."),
 }
 CHECKED_HINT = N_("The download is only installed if it's signed by Premo's own releases.")
+MANUAL_HINT = N_("This copy of Premo doesn't update itself: download version {version} from its page on GitHub.")
 
 
 def release_notes_markdown(notes: str) -> str:
@@ -1782,11 +1783,14 @@ def release_notes_markdown(notes: str) -> str:
 
 
 class UpdateDialog(QDialog):
-    """Shows what's new in the newer version, then downloads it, checks it, and hands it over (ready)."""
+    """Shows what's new in the newer version, then downloads it, checks it, and hands it over (ready).
+
+    With no install, this copy can't update itself, and the window only leads to the version's page.
+    """
 
     ready = Signal(object)  # StagedUpdate
 
-    def __init__(self, updates: Updates, install: Install, parent: QWidget | None = None) -> None:
+    def __init__(self, updates: Updates, install: Install | None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.updates = updates
         self.install = install
@@ -1827,10 +1831,16 @@ class UpdateDialog(QDialog):
         self.progress.setFixedHeight(8)
         self.progress.hide()
         layout.addWidget(self.progress)
+        self.chk_auto_check = QCheckBox(tr("Check for updates automatically"))
+        self.chk_auto_check.setToolTip(tr(AUTO_CHECK_TIP))
+        self.chk_auto_check.setChecked(updates.enabled)
+        self.chk_auto_check.toggled.connect(updates.set_enabled)
+        layout.addWidget(self.chk_auto_check)
 
         buttons = QHBoxLayout()
         self.btn_page = QPushButton(tr("See it on GitHub"))
         self.btn_page.setToolTip(tr("Open this version's page on GitHub, with what's new and the downloads."))
+        self.btn_page.setDefault(install is None)
         self.btn_page.clicked.connect(lambda: self.release and open_url(self.release.url))
         buttons.addWidget(self.btn_page)
         buttons.addStretch()
@@ -1838,7 +1848,7 @@ class UpdateDialog(QDialog):
         self.btn_later.clicked.connect(self.reject)
         buttons.addWidget(self.btn_later)
         self.btn_update = QPushButton(tr("Update and restart"))
-        self.btn_update.setDefault(True)
+        self.btn_update.setDefault(install is not None)
         self.btn_update.clicked.connect(self._start)
         buttons.addWidget(self.btn_update)
         for button in (self.btn_page, self.btn_later, self.btn_update):
@@ -1852,13 +1862,15 @@ class UpdateDialog(QDialog):
 
     def _hint(self) -> str:
         version = self.release.version if self.release else ""
+        if self.install is None:
+            return tr(MANUAL_HINT, version=version)
         return f"{tr(INSTALL_HINTS[self.install.kind], version=version)} {tr(CHECKED_HINT)}"
 
     def _show_release(self) -> None:
         if self.download is None:  # never switch versions in the middle of a download
             self.release = self.updates.release
         release = self.release
-        self.btn_update.setVisible(release is not None)
+        self.btn_update.setVisible(release is not None and self.install is not None)
         self.btn_page.setVisible(release is not None)
         if release is None:
             self.title.setText(tr("You have the newest version"))
@@ -1885,7 +1897,7 @@ class UpdateDialog(QDialog):
 
     def _start(self) -> None:
         release = self.release
-        if release is None:
+        if release is None or self.install is None:
             return
         update_install.clean_downloads()
         self.download = UpdateDownload(
@@ -2038,6 +2050,7 @@ class MainWindow(QMainWindow):
         self._watch_settings()
         self._refresh()
         self.updates.changed.connect(self._show_update_notice)
+        self.updates.found_at_start.connect(self._offer_update)
         self._show_update_notice()
 
         self.pool.submit(lambda: self.bridge.gpu_checked.emit(detect_nvenc(self.ffmpeg)))
@@ -2505,10 +2518,19 @@ class MainWindow(QMainWindow):
         elif self.install is None:  # the portable zip, pipx or source: updated by hand
             open_url(release.url)
         else:
-            dialog = self.update_dialog = UpdateDialog(self.updates, self.install, self)
-            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            dialog.ready.connect(self._on_update_ready)
-            dialog.open()
+            self._open_update_dialog()
+
+    def _offer_update(self, _release: object) -> None:
+        """The check at start-up found a newer version: show what's new in it, unless that would interrupt."""
+        if self.running or not self.isVisible() or QApplication.activeModalWidget() is not None:
+            return  # the update button still offers it
+        self._open_update_dialog()
+
+    def _open_update_dialog(self) -> None:
+        dialog = self.update_dialog = UpdateDialog(self.updates, self.install, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.ready.connect(self._on_update_ready)
+        dialog.open()
 
     def _on_update_ready(self, staged: StagedUpdate) -> None:
         self.staged_update = staged

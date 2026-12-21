@@ -218,6 +218,43 @@ def test_checks_soon_after_start_up_then_once_a_day(
     wait_until(lambda: len(github.requests) == 3 and not updates.checking)
 
 
+def test_checks_at_every_start_however_recent_the_last_check(
+    github: FakeGitHub, settings: QSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(update_check, "FIRST_CHECK_DELAY_MS", 0)
+    settings.setValue(update_check.CHECKED_AT_KEY, int(time.time()) - 60)  # the last run checked a minute ago
+    github.body = release_json("v1.3.0", body="### Added\n\n- **Teleporting.**")
+    updates = local(Updates("1.2.0", settings), github)
+    found = []
+    updates.found_at_start.connect(found.append)
+    updates.start()
+    wait_until(lambda: found)
+
+    assert found == [Release("1.3.0")]
+    assert "Teleporting" in found[0].notes
+    assert len(github.requests) == 1
+
+    updates.check()  # later checks only show the button
+    wait_until(lambda: len(github.requests) == 2 and not updates.checking)
+    settle()
+    assert len(found) == 1
+
+
+def test_finds_nothing_at_start_when_up_to_date(
+    github: FakeGitHub, settings: QSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(update_check, "FIRST_CHECK_DELAY_MS", 0)
+    github.body = release_json("v1.2.0")
+    updates = local(Updates("1.2.0", settings), github)
+    found = []
+    updates.found_at_start.connect(found.append)
+    updates.start()
+    wait_until(lambda: len(github.requests) == 1 and not updates.checking)
+    settle()
+    assert found == []
+    assert not updates.at_start
+
+
 def test_never_checks_by_itself_when_turned_off(
     github: FakeGitHub, settings: QSettings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -274,6 +311,61 @@ def test_window_offers_a_newer_version(window, github: FakeGitHub) -> None:
     about.chk_auto_check.setChecked(False)  # no more reminders
     assert window.btn_update.isHidden()
     assert window.settings.value(update_check.ENABLED_KEY, type=bool) is False
+
+
+def newer_version() -> str:
+    """A version newer than the app's own, whatever that is."""
+    major, minor, _ = version_key(app_module.APP_VERSION)
+    return f"{major}.{minor + 1}.0"
+
+
+def test_window_shows_whats_new_when_it_starts(window, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(update_check, "FIRST_CHECK_DELAY_MS", 0)
+    newer = newer_version()
+    github.body = release_json(f"v{newer}", body="### Added\n\n- **Teleporting.**\n\n## Download\n\n| a | table |")
+    window.show()
+    window.updates.start()
+    wait_until(lambda: window.update_dialog is not None and window.update_dialog.isVisible())
+
+    dialog = window.update_dialog
+    assert dialog.title.text() == f"Version {newer} is available"
+    assert "Teleporting" in dialog.notes.toPlainText()
+    # This copy, run from source, can't update itself: the window leads to the version's page.
+    assert dialog.btn_update.isHidden()
+    assert dialog.btn_page.isDefault()
+    assert f"download version {newer} from its page on GitHub" in dialog.status.text()
+    dialog.btn_page.click()
+    assert window.opened == [f"https://github.com/kitsorfan/Premo/releases/tag/v{newer}"]
+
+    assert dialog.chk_auto_check.isChecked()
+    dialog.chk_auto_check.setChecked(False)  # no more reminders
+    assert window.settings.value(update_check.ENABLED_KEY, type=bool) is False
+    assert window.btn_update.isHidden()
+    dialog.btn_later.click()
+    assert not dialog.isVisible()
+
+
+@pytest.mark.parametrize("busy", ["compressing", "another window open"])
+def test_window_doesnt_interrupt_with_the_update(
+    window, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, busy: str
+) -> None:
+    monkeypatch.setattr(update_check, "FIRST_CHECK_DELAY_MS", 0)
+    github.body = release_json(f"v{newer_version()}")
+    window.show()
+    other = app_module.QDialog(window)
+    if busy == "compressing":
+        window.running = True
+    else:
+        other.open()
+    try:
+        window.updates.start()
+        wait_until(lambda: not window.updates.checking and window.updates.release is not None)
+        settle()
+        assert window.update_dialog is None
+        assert not window.btn_update.isHidden()  # it waits there instead
+    finally:
+        window.running = False
+        other.close()
 
 
 def test_about_window_checks_when_asked(window, github: FakeGitHub) -> None:

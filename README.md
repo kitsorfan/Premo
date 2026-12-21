@@ -36,7 +36,7 @@ Free and open source, for Windows and Linux. Formerly Video Space Saver.
 - **Light or dark, like your system.** It follows your system's setting, and switches when you change it. Or pick **Light** or **Dark** under **Theme**, at the bottom of the window.
 - **In English, Greek or French.** It uses your system's language when it's one of those, and English otherwise. Pick another under **Language**, at the bottom of the window; it takes effect the next time the app opens.
 - **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
-- **Updates itself.** Once a day it asks GitHub whether there's a newer version. If there is, it shows what's new, and installs it with a click once it has checked the download's signature. You can turn the daily check off.
+- **Updates itself.** Each time it starts, and once a day while it runs, it asks GitHub whether there's a newer version. If there is, it shows what's new, and installs it with a click once it has checked the download's signature. You can turn the checks off.
 - **Nothing else to install.** FFmpeg and jpegtran are included, and the Windows installer needs no admin rights.
 - **A command-line tool too**, with the same encoder, for scripts and batch jobs.
 
@@ -113,9 +113,9 @@ When the queue is done, you can change a setting and press **Start** again. The 
 
 Press **F1**, or click **About Premo** at the bottom right, for the version and license, to check for updates, and to report a bug.
 
-When a new version is out, an **Update available** button appears next to it. Click it to see what's new, then **Update and restart**: the app downloads the new version, installs it and opens again. If you installed the .deb, it asks for your password first. To stop the daily check, untick **Check for updates automatically** in the About window.
+When a new version is out, the app shows what's new in it as it starts, and an **Update available** button appears next to **About Premo**. Choose **Update and restart**: the app downloads the new version, installs it and opens again. If you installed the .deb, it asks for your password first. Or choose **Later**, and click the button when you're ready. The app doesn't show the update while it's compressing. To stop checking, untick **Check for updates automatically**, in that window or in the About window.
 
-Before it installs anything, the app checks that the download matches the release's checksums, and that the checksums are signed by Premo's own releases. If either check fails, nothing is installed. The portable zip, and copies installed with pipx or run from source, can't update themselves: for those, the button opens the new version's page.
+Before it installs anything, the app checks that the download matches the release's checksums, and that the checksums are signed by Premo's own releases. If either check fails, nothing is installed. The portable zip, and copies installed with pipx or run from source, can't update themselves: for those, the window and the button lead to the new version's page.
 
 ### Shrink a whole folder in place
 
@@ -247,7 +247,7 @@ The workflow signs the checksums with the Ed25519 private key in the repository'
 | `video_compressor_app.py` | The desktop app (PySide6). |
 | `compress_mp4.py` | The command-line tool, and the encoding settings the app uses. |
 | `encode_job.py` | Probing files, detecting the GPU and running FFmpeg with progress, for the app. |
-| `update_check.py` | Asking GitHub, once a day, whether there's a newer version. |
+| `update_check.py` | Asking GitHub, at start-up and once a day, whether there's a newer version. |
 | `update_install.py` | Downloading a newer version, checking it, and installing it from inside the app. |
 | `update_signing.py` | The key that release checksums are signed with, and checking their signature. |
 | `photo_files.py` | Compressing photos: JPEG, AVIF, lossless JPEG with jpegtran, and lossless PNG. |

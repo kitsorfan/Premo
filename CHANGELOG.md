@@ -6,6 +6,7 @@ All notable changes to Premo, called Video Space Saver up to 1.8.0. The format f
 
 ### Changed
 
+- **New versions are shown when the app starts.** Premo now asks GitHub whether there's a newer version each time it starts, not only once a day. When there is, the update window opens by itself with what's new, and **Update and restart** or **Later**. It waits while files are compressing, and the **Update available** button stays for later. Untick **Check for updates automatically**, now in that window too, to turn the checks off. The portable zip and pipx copies show the same window, with a link to the new version's page.
 - Clearer Greek and French for the drop area and for **Keep the computer awake**.
 
 ## [2.0.0] - 2026-12-21
