@@ -28,6 +28,7 @@ Free and open source, for Windows and Linux.
 - **Or keep your originals.** By default, each copy is saved next to its original as `name_smaller.mp4`, or in a folder you choose, with the subfolders mirrored.
 - **Keeps the recording date and place.** Videos keep the date they were recorded and, from phones, where and on which camera.
 - **Runs for days if it has to.** It keeps the computer awake until it's done, and an interrupted run never leaves a half-written video behind. It skips videos that are already H.265 or AV1, so running the same folder again only does the new ones.
+- **Run it again.** After a batch, change a setting and press **Start** again: only the videos your change affects are compressed again. **Rescan** picks up videos added to your folders since.
 - **Fast on NVIDIA graphics cards.** Encodes with NVENC when there is a GeForce or RTX card, and with the CPU (x265) otherwise. If the card can't handle a video, that video is redone on the CPU.
 - **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
 - **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs.
@@ -99,6 +100,10 @@ This also installs the `compress-video` command-line tool.
 3. Press **Start**.
 
 Double-click a video in the queue to play it, or to find its compressed copy once it's done. Right-click for more. The app remembers your settings.
+
+When the queue is done, you can change a setting and press **Start** again. The app compresses again only the videos your change affects: untick **Skip videos already in H.265 or AV1** and the ones it skipped get compressed, or choose **Replace the originals** after making copies, and the originals are replaced. To make copies again at another quality, tick **Replace outputs that already exist** too.
+
+**Rescan** looks in the folders you added again, as if you'd cleared the queue and added them anew: new videos join it, videos no longer there leave it, and the rest wait to be compressed again. Videos that replaced their originals stay done, and the app never adds the compressed videos it made itself.
 
 Press **F1**, or click **About Video Space Saver** at the bottom right, for the version and license, to check for updates, and to report a bug.
 

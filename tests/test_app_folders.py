@@ -1,4 +1,5 @@
-"""The desktop app on a real folder tree: finds the videos, compresses them, and replaces the originals.
+"""The desktop app on a real folder tree: finds the videos, compresses them, and replaces the originals,
+then runs again after a rescan or a change of settings.
 
 Run with:  python -m pytest
 """
@@ -9,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -22,7 +24,8 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import compress_mp4  # noqa: E402
 import video_compressor_app as app_module  # noqa: E402
-from encode_job import probe  # noqa: E402
+from encode_job import MediaInfo, probe  # noqa: E402
+from video_compressor_app import JobSettings, QueueItem, Skip, Status  # noqa: E402
 
 FFMPEG = compress_mp4.resolve_ffmpeg_binary()
 OLD = time.time() - 5 * 365 * 86400
@@ -144,3 +147,165 @@ def test_makes_copies_and_leaves_the_originals(window, library: Path) -> None:
     assert made == ["2019/beach_smaller.mp4", "birthday_smaller.mp4"]
     assert window.status_title.text().startswith("Done: 2 videos compressed")
     assert "1 skipped, as already in H.265 or AV1" in window.status_detail.text()
+
+
+def statuses_of(win) -> dict[str, Status]:
+    return {item.label.replace(os.sep, "/"): item.status for item in win.model.items}
+
+
+def run(win) -> None:
+    win._start_batch()
+    wait_until(lambda: not win.running)
+
+
+# ---------------------------------------------------------------- running again
+
+BEFORE = JobSettings(
+    encoder="libx265",
+    crf=25,
+    cpu_preset="slow",
+    nvenc_cq=30,
+    nvenc_preset="p5",
+    nvenc_tune="uhq",
+    nvenc_multipass=False,
+    container="mp4",
+    output_dir=None,
+    overwrite=False,
+    keep_surround=False,
+    skip_codecs=frozenset(app_module.COMPACT_CODECS),
+)
+
+
+def finished(status: Status, skip: Skip | None = None, codec: str = "h264", replaced: bool = False) -> QueueItem:
+    item = QueueItem(path=Path("clip.mp4"), base_dir=Path("."), size=1000, info=MediaInfo(2.0, codec, 320, 240))
+    item.status, item.skip, item.replaced, item.ran_with = status, skip, replaced, BEFORE
+    return item
+
+
+@pytest.mark.parametrize(
+    "item, change, expected",
+    [
+        # A compressed copy is made again where it would go elsewhere, or overwritten to look different.
+        (finished(Status.DONE), {}, False),
+        (finished(Status.DONE), {"crf": 23}, False),
+        (finished(Status.DONE), {"crf": 23, "overwrite": True}, True),
+        (finished(Status.DONE), {"overwrite": True}, False),
+        (finished(Status.DONE), {"container": "mkv"}, True),
+        (finished(Status.DONE), {"output_dir": Path("elsewhere")}, True),
+        (finished(Status.DONE), {"replace": True}, True),
+        (finished(Status.DONE), {"skip_codecs": frozenset()}, False),
+        # Once a video replaced its original, the original is gone.
+        (finished(Status.DONE, replaced=True), {"crf": 23, "overwrite": True}, False),
+        # Skipped as already H.265: only once it isn't skipped any more.
+        (finished(Status.SKIPPED, Skip.COMPACT, codec="hevc"), {"crf": 23}, False),
+        (finished(Status.SKIPPED, Skip.COMPACT, codec="hevc"), {"skip_codecs": frozenset()}, True),
+        # Skipped as its output was there already: once that may be replaced, or it goes elsewhere.
+        (finished(Status.SKIPPED, Skip.EXISTS), {"overwrite": True}, True),
+        (finished(Status.SKIPPED, Skip.EXISTS), {"container": "mkv"}, True),
+        (finished(Status.SKIPPED, Skip.EXISTS), {"crf": 23}, False),
+        # Kept or failed: whenever the compressed video would turn out differently.
+        (finished(Status.KEPT), {"crf": 23}, True),
+        (finished(Status.KEPT), {"trash": False}, False),
+        (finished(Status.FAILED), {"encoder": "hevc_nvenc"}, True),
+        (finished(Status.FAILED), {"skip_codecs": frozenset()}, False),
+    ],
+)
+def test_a_finished_video_is_redone_only_where_new_settings_would_change_it(
+    item: QueueItem, change: dict, expected: bool
+) -> None:
+    assert item.worth_redoing(replace(BEFORE, **change)) is expected
+
+
+def test_a_video_that_never_finished_is_not_redone() -> None:
+    item = finished(Status.WAITING)
+    assert not item.worth_redoing(replace(BEFORE, crf=23))
+
+
+def test_changing_a_setting_lets_start_compress_finished_videos_again(window, library: Path) -> None:
+    window.out_same.setChecked(True)
+    add_and_run(window, library)
+    assert not window.btn_start.isEnabled()
+
+    window.chk_skip_compact.setChecked(False)  # 2019/already.mp4 was skipped as H.265
+    assert window.btn_start.isEnabled()
+    assert window.status_title.text().startswith("1 finished video to compress again")
+    window.chk_skip_compact.setChecked(True)
+    assert not window.btn_start.isEnabled()
+    window.chk_skip_compact.setChecked(False)
+
+    run(window)
+
+    assert set(statuses_of(window).values()) == {Status.DONE}
+    assert window.status_title.text().startswith("Done: 1 video compressed")  # the copies weren't made again
+    assert (library / "2019" / "already_smaller.mp4").is_file()
+
+
+def test_copies_are_only_made_again_when_they_may_be_replaced(window, library: Path) -> None:
+    window.out_same.setChecked(True)
+    add_and_run(window, library)
+
+    window.quality_slider.setValue(window.quality_slider.value() + 1)
+    assert not window.btn_start.isEnabled()
+    assert "Tick “Replace outputs that already exist” to compress 2 videos again" in window.status_detail.text()
+
+    window.chk_overwrite.setChecked(True)
+    assert window.btn_start.isEnabled()
+    assert window.status_title.text().startswith("2 finished videos to compress again")
+
+
+def test_after_making_copies_the_originals_can_be_replaced(window, library: Path) -> None:
+    window.out_same.setChecked(True)
+    add_and_run(window, library)
+
+    window.out_replace.setChecked(True)
+    assert window.status_title.text().startswith("2 finished videos to compress again")
+    run(window)
+
+    assert window.status_title.text().startswith("Done: 2 videos replaced by smaller versions")
+    assert sorted(p.name for p in window.bin_folder.iterdir()) == ["beach.mp4", "birthday.avi"]
+    window.out_same.setChecked(True)
+    assert not window.btn_start.isEnabled()  # their originals are gone
+
+
+def test_rescan_finds_new_videos_and_lets_go_of_missing_ones(window, library: Path) -> None:
+    window.out_same.setChecked(True)
+    add_and_run(window, library)
+    make_video(library / "2020" / "party.avi", "-c:v", "mpeg4", "-q:v", "2", "-c:a", "pcm_s16le")
+    (library / "birthday.avi").unlink()
+
+    window._rescan()
+    wait_until(lambda: not window.scans_pending)
+
+    # Rows keep their places, the new video comes last, and the copies just made aren't queued.
+    assert statuses_of(window) == {
+        "2019/already.mp4": Status.WAITING,
+        "2019/beach.mp4": Status.WAITING,
+        "2020/party.avi": Status.WAITING,
+    }
+    assert list(statuses_of(window)) == ["2019/already.mp4", "2019/beach.mp4", "2020/party.avi"]
+    assert window.status_detail.text().startswith("Found 1 new video. 1 video is no longer there, so it left the queue.")
+
+    run(window)
+
+    assert statuses_of(window) == {
+        "2019/already.mp4": Status.SKIPPED,
+        "2019/beach.mp4": Status.SKIPPED,
+        "2020/party.avi": Status.DONE,
+    }
+    assert window.status_title.text().startswith("Done: 1 video compressed")
+
+
+def test_rescan_leaves_videos_that_replaced_their_originals_done(window, library: Path) -> None:
+    window.out_replace.setChecked(True)
+    add_and_run(window, library)
+
+    window._rescan()
+    wait_until(lambda: not window.scans_pending)
+
+    assert statuses_of(window) == {
+        "birthday.avi": Status.DONE,  # now birthday.mp4, which isn't queued as a new video
+        "2019/already.mp4": Status.WAITING,
+        "2019/beach.mp4": Status.DONE,
+    }
+    assert window.status_title.text().startswith("1 video ready")
+    assert window.status_detail.text().startswith("No new videos.")

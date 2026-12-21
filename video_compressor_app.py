@@ -24,7 +24,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from urllib.parse import urlencode
@@ -166,6 +166,11 @@ SURROUND_TIPS = {
 }
 ADD_FILES_TIP = "Pick one or more videos to compress."
 ADD_FOLDER_TIP = "Add every video in a folder and its subfolders."
+RESCAN_TIP = (
+    "Look in the folders you added again, as if you cleared the queue and added them anew:\n"
+    "new videos join it, videos no longer there leave it, and the rest wait to be compressed again.\n"
+    "Videos that replaced their originals stay done."
+)
 REPLACE_TIP = (
     "Each video is swapped for its compressed version, which keeps its name and dates.\n"
     "The compressed version is checked first, and must be at least "
@@ -371,6 +376,7 @@ class QueueItem:
     skip: Skip | None = None
     encoder: str = ""  # the encoder of the current or last run
     cpu_only: bool = False  # set after the GPU encoder failed on this video
+    ran_with: JobSettings | None = None  # the settings of its last run
     detail: str = ""
     note: str = ""  # more about the result, for its tooltip
     error: str = ""
@@ -387,6 +393,24 @@ class QueueItem:
         self.status, self.detail, self.note, self.error = Status.WAITING, "", "", ""
         self.output = self.output_size = self.writing = self.skip = None
         self.replaced = False
+
+    def worth_redoing(self, now: JobSettings) -> bool:
+        """Whether this finished video would turn out differently with the settings now than in its last run.
+
+        Never for a video that took its original's place, as the original is gone.
+        """
+        before = self.ran_with
+        if self.status not in FINISHED or before is None or now == before or self.replaced:
+            return False
+        looks_different = now.look() != before.look()
+        goes_elsewhere = now.destination() != before.destination()
+        if self.status is Status.SKIPPED and self.skip is Skip.COMPACT:
+            return self.info is None or self.info.codec not in now.skip_codecs
+        if self.status is Status.SKIPPED:  # its compressed copy, or a file with its name, was there already
+            return goes_elsewhere or now.overwrite
+        if self.status is Status.DONE:  # its copy is there now
+            return goes_elsewhere or (now.overwrite and looks_different)
+        return looks_different or goes_elsewhere  # kept, or failed
 
 
 @dataclass(frozen=True)
@@ -405,6 +429,24 @@ class JobSettings:
     replace: bool = False  # put each compressed video in place of its original
     trash: bool = True  # when replacing: move originals to the Recycle Bin, rather than delete them
     skip_codecs: frozenset[str] = frozenset()  # leave videos in these codecs alone
+
+    def look(self) -> tuple:
+        """What decides how a compressed video turns out."""
+        return (
+            self.encoder,
+            self.crf,
+            self.cpu_preset,
+            self.nvenc_cq,
+            self.nvenc_preset,
+            self.nvenc_tune,
+            self.nvenc_multipass,
+            self.container,
+            self.keep_surround,
+        )
+
+    def destination(self) -> tuple:
+        """What decides where a compressed video goes."""
+        return (self.replace, self.container, self.output_dir)
 
 
 # ---------------------------------------------------------------- helpers
@@ -992,6 +1034,10 @@ class QueueModel(QAbstractTableModel):
                 self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.COLUMNS) - 1))
                 return
 
+    def refresh_all(self) -> None:
+        if self.items:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.items) - 1, len(self.COLUMNS) - 1))
+
 
 class StatusDelegate(QStyledItemDelegate):
     """Draws a progress bar in the Status cell of the video being encoded."""
@@ -1045,6 +1091,16 @@ class Bridge(QObject):
     gpu_checked = Signal(object)  # NvencSupport
     found = Signal(object)  # list of (path, folder added, size)
     scan_finished = Signal(object)  # the folder
+
+
+@dataclass
+class Rescan:
+    """A search of the queue's folders again: the videos queued from them, and which of those it has found."""
+
+    rows: dict[str, QueueItem]  # by path_key
+    seen: set[str] = field(default_factory=set)
+    gone: int = 0  # videos added on their own that were no longer there
+    started: float = field(default_factory=time.monotonic)
 
 
 @dataclass(frozen=True)
@@ -1559,7 +1615,7 @@ class MainWindow(QMainWindow):
         self.bridge = Bridge(self)
         self.bridge.probed.connect(self._on_probed)
         self.bridge.gpu_checked.connect(self._on_gpu_checked)
-        self.bridge.found.connect(self._on_found)
+        self.bridge.found.connect(self._on_found_in_folder)
         self.bridge.scan_finished.connect(self._on_scan_finished)
         self.pool = ThreadPoolExecutor(max_workers=3)
         # Folders are searched one at a time, apart from the probes, so a search never waits behind them.
@@ -1567,6 +1623,9 @@ class MainWindow(QMainWindow):
         self.closing = threading.Event()
         self.scans_pending: list[Path] = []
         self.scan_found = self.scan_added = 0
+        self.added_folders: dict[str, Path] = {}  # by path_key: the folders Rescan can search again
+        self.rescan: Rescan | None = None  # while one runs
+        self.outputs_made: set[str] = set()  # path_keys of the compressed videos made since the app opened
         self.sleep_blocker = SleepBlocker()
         self.updates = Updates(APP_VERSION, self.settings, parent=self)  # main() starts its checks
         self.install: Install | None = update_install.this_install()  # None: this copy can't update itself
@@ -1596,6 +1655,7 @@ class MainWindow(QMainWindow):
         on_theme_change(self._show_theme)
         self._show_theme()
         self._load_settings()
+        self._watch_settings()
         self._refresh()
         self.updates.changed.connect(self._show_update_notice)
         self._show_update_notice()
@@ -1645,17 +1705,20 @@ class MainWindow(QMainWindow):
         header.addStretch()
         self.btn_add_files = QPushButton("Add files…")
         self.btn_add_folder = QPushButton("Add folder…")
+        self.btn_rescan = QPushButton("Rescan")
         self.btn_remove = QPushButton("Remove")
         self.btn_clear = QPushButton("Clear completed")
         self.btn_add_files.setToolTip(ADD_FILES_TIP)
         self.btn_add_folder.setToolTip(ADD_FOLDER_TIP)
+        self.btn_rescan.setToolTip(RESCAN_TIP)
         self.btn_remove.setToolTip("Take the selected videos out of the queue (Delete key). The files stay on disk.")
         self.btn_clear.setToolTip("Take compressed and skipped videos out of the list. The files stay on disk.")
         self.btn_add_files.clicked.connect(self._choose_files)
         self.btn_add_folder.clicked.connect(self._choose_folder)
+        self.btn_rescan.clicked.connect(self._rescan)
         self.btn_remove.clicked.connect(self._remove_selected)
         self.btn_clear.clicked.connect(self._clear_completed)
-        self.queue_buttons = (self.btn_add_files, self.btn_add_folder, self.btn_remove, self.btn_clear)
+        self.queue_buttons = (self.btn_add_files, self.btn_add_folder, self.btn_rescan, self.btn_remove, self.btn_clear)
         for button in self.queue_buttons:
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             header.addWidget(button)
@@ -2097,6 +2160,28 @@ class MainWindow(QMainWindow):
         self.chk_surround.setEnabled(ext == "mp4")
         self.chk_surround.setToolTip(SURROUND_TIPS[ext])
 
+    def _watch_settings(self) -> None:
+        """Changing a setting can make finished videos worth compressing again: see QueueItem.worth_redoing."""
+        for combo in (self.encoder_combo, self.speed_combo, self.codec_combo, self.format_combo):
+            combo.currentIndexChanged.connect(self._on_settings_changed)
+        self.quality_slider.valueChanged.connect(self._on_settings_changed)
+        self.out_edit.textChanged.connect(self._on_settings_changed)
+        for button in (
+            self.out_same,
+            self.out_custom,
+            self.out_replace,
+            self.chk_trash,
+            self.chk_overwrite,
+            self.chk_skip_compact,
+            self.chk_surround,
+        ):
+            button.toggled.connect(self._on_settings_changed)
+
+    def _on_settings_changed(self) -> None:
+        if not self.running:
+            self.showing_summary = False  # say what Start does now instead
+            self._refresh()
+
     def _update_sleep_blocker(self) -> None:
         self.sleep_blocker.set(self.running and self.chk_awake.isChecked())
 
@@ -2132,6 +2217,7 @@ class MainWindow(QMainWindow):
         self._update_encoder_hint()
 
     def _current_job_settings(self) -> JobSettings | None:
+        """The settings to start a batch with, once they're checked: None if they can't be used as they are."""
         mode = self.encoder_combo.currentData()
         codec = self.codec_combo.currentData()
         if mode != "off" and self.nvenc is None:
@@ -2145,18 +2231,21 @@ class MainWindow(QMainWindow):
                 self, APP_NAME, "AV1 needs an NVIDIA RTX 40 GPU. Set the encoder to Automatic, or choose H.265."
             )
             return None
+        if self.out_custom.isChecked() and not self.out_edit.text().strip():
+            QMessageBox.information(self, APP_NAME, "Choose the folder to save the compressed videos in.")
+            self._choose_output_dir()
+            if not self.out_edit.text().strip():
+                return None
+        return self._settings_now()
 
-        output_dir = None
+    def _settings_now(self) -> JobSettings:
+        """The settings as the controls show them, unchecked: see _current_job_settings."""
+        mode = self.encoder_combo.currentData()
+        codec = self.codec_combo.currentData()
+        nvenc = self.nvenc or NvencSupport()
         replace = self.out_replace.isChecked()
-        if self.out_custom.isChecked():
-            text = self.out_edit.text().strip()
-            if not text:
-                QMessageBox.information(self, APP_NAME, "Choose the folder to save the compressed videos in.")
-                self._choose_output_dir()
-                text = self.out_edit.text().strip()
-                if not text:
-                    return None
-            output_dir = Path(text)
+        folder = self.out_edit.text().strip()
+        output_dir = Path(folder) if self.out_custom.isChecked() and folder else None
 
         _, crf, hevc_cq, av1_cq, _ = QUALITY_LEVELS[self.quality_slider.value()]
         _, cpu_preset, crf_change, nvenc_preset, tune, multipass, _ = SPEED_LEVELS[self.speed_combo.currentIndex()]
@@ -2193,8 +2282,7 @@ class MainWindow(QMainWindow):
         files: list[tuple[Path, Path, int]] = []
         for path in paths:
             if path.is_dir():
-                self.scans_pending.append(path)
-                self.scanner.submit(self._scan, path)
+                self._search(path)
             elif path.is_file() and video_files.is_video_name(path.name, compress_mp4.SUPPORTED_EXTENSIONS):
                 try:
                     files.append((path, path.parent, path.stat().st_size))
@@ -2208,12 +2296,103 @@ class MainWindow(QMainWindow):
         else:
             self._refresh()
 
+    def _search(self, folder: Path) -> None:
+        """Look for the videos in a folder, in the background: see _on_found_in_folder."""
+        self.added_folders.setdefault(path_key(folder), folder)
+        self.scans_pending.append(folder)
+        self.scanner.submit(self._scan, folder)
+
     def _scan(self, folder: Path) -> None:
         try:
             scan_folder(folder, self.bridge.found.emit, self.closing)
         finally:
             if not self.closing.is_set():
                 self.bridge.scan_finished.emit(folder)
+
+    def _rescan(self) -> None:
+        """Look in the queue's folders again, as if the queue were cleared and they were added anew.
+
+        Each video keeps its row: one still there goes back to waiting, and one no longer there
+        leaves once the search ends. New videos join at the end. Videos that took their original's
+        place stay done, and the app's own compressed videos are never queued: see _on_found_in_folder.
+        """
+        if self.running or self.scans_pending:
+            return
+        rows: dict[str, QueueItem] = {}  # the ones the search must find again
+        gone: list[QueueItem] = []
+        for item in self.model.items:
+            if item.replaced:
+                continue
+            if path_key(item.base_dir) in self.added_folders:
+                rows[path_key(item.path)] = item
+            else:  # added on its own
+                try:
+                    self._note_size(item, item.path.stat().st_size)
+                except OSError:
+                    gone.append(item)
+                    continue
+            item.reset()
+        wanted = {path_key(item.base_dir) for item in self.model.items}
+        folders = [folder for key, folder in self.added_folders.items() if key in wanted]
+        self._remove_items(gone)
+        self.model.refresh_all()
+        self.overall.setValue(0)  # the last batch's progress no longer applies
+        self.rescan = Rescan(rows, gone=len(gone))
+        self.scan_found = self.scan_added = 0
+        for folder in folders:
+            self._search(folder)
+        if folders:
+            self._refresh()
+        else:
+            self._finish_rescan()
+
+    def _finish_rescan(self) -> None:
+        rescan, self.rescan = self.rescan, None
+        if rescan is None:
+            return
+        queued = {id(item) for item in self.model.items}
+        missing = [  # but a video that ran in the meantime keeps its row, to show what happened
+            item
+            for key, item in rescan.rows.items()
+            if key not in rescan.seen and id(item) in queued and item.status in READY
+        ]
+        self._remove_items(missing)
+        if self.batch_started > rescan.started:  # Start was pressed during the search: say how that goes
+            return
+        gone = rescan.gone + len(missing)
+        found = f"Found {plural(self.scan_added, 'new video')}." if self.scan_added else "No new videos."
+        if gone:
+            found += (
+                " 1 video is no longer there, so it left the queue."
+                if gone == 1
+                else f" {gone:,} videos are no longer there, so they left the queue."
+            )
+        settings = self._settings_now()
+        title, detail = self._idle_status(self._ready_items(settings), settings)
+        self.status_title.setText(title)
+        self.status_detail.setText(f"{found} {detail}")
+        self.showing_summary = True  # keep the message until something changes
+
+    def _on_found_in_folder(self, entries: list[tuple[Path, Path, int]]) -> None:
+        """Videos a folder search found. The app's own compressed videos are left out, and during a rescan,
+        videos already queued are ticked off instead of added again."""
+        rescan, new = self.rescan, []
+        for entry in entries:
+            key = path_key(entry[0])
+            if rescan is not None and key in rescan.rows:
+                rescan.seen.add(key)
+                self._note_size(rescan.rows[key], entry[2])
+            elif key not in self.outputs_made:
+                new.append(entry)
+        self.scan_found += len(entries) - len(new)
+        self._on_found(new)
+
+    def _note_size(self, item: QueueItem, size: int) -> None:
+        """A queued video's size, as found again: if it changed, so did the video, so probe it again."""
+        if size != item.size and item is not self.current:
+            item.size, item.info = size, None
+            self.pool.submit(self._probe_item, item)
+            self.model.refresh(item)
 
     def _on_found(self, entries: list[tuple[Path, Path, int]]) -> None:
         added = self.model.add(entries)
@@ -2233,6 +2412,9 @@ class MainWindow(QMainWindow):
             self._report_added()
 
     def _report_added(self) -> None:
+        if self.rescan is not None:
+            self._finish_rescan()
+            return
         self._refresh()
         if self.running or self.scan_added:
             return
@@ -2377,18 +2559,24 @@ class MainWindow(QMainWindow):
         else:
             self._start_batch()
 
+    def _ready_items(self, settings: JobSettings) -> list[QueueItem]:
+        """What Start compresses: the waiting videos, and the finished ones these settings would change."""
+        return [item for item in self.model.items if item.status in READY or item.worth_redoing(settings)]
+
     def _start_batch(self) -> None:
-        ready = [item for item in self.model.items if item.status in READY]
-        if not ready:
+        if not self._ready_items(self._settings_now()):
             return
         settings = self._current_job_settings()
         if settings is None:
+            return
+        ready = self._ready_items(settings)
+        if not ready:
             return
         if settings.replace and not self._confirm_replacing(len(ready), settings.trash):
             return
         for item in ready:
             item.reset()
-            self.model.refresh(item)
+        self.model.refresh_all()
         self.job_settings = settings
         self.batch = ready
         self.claimed_outputs = set()
@@ -2455,6 +2643,7 @@ class MainWindow(QMainWindow):
             if item is None:
                 self._finish_batch()
                 return
+            item.ran_with = settings
             placement = self._place(item, settings)
             self.model.refresh(item)
             if placement is not None:
@@ -2585,6 +2774,7 @@ class MainWindow(QMainWindow):
         item.note = outcome.details if outcome.verdict is not Verdict.FAILED else ""
         if outcome.verdict is Verdict.SAVED and outcome.path is not None:
             item.status, item.output = Status.DONE, outcome.path
+            self.outputs_made.add(path_key(outcome.path))
             item.replaced = self.job_settings is not None and self.job_settings.replace
             try:
                 item.output_size = outcome.path.stat().st_size
@@ -2693,7 +2883,8 @@ class MainWindow(QMainWindow):
 
     def _refresh(self) -> None:
         items = self.model.items
-        ready = [i for i in items if i.status in READY]
+        settings = self._settings_now()
+        ready = [] if self.running else self._ready_items(settings)
         count = len(items)
         self.queue_count.setText(plural(count, "video") if count else "")
         self.stack.setCurrentWidget(self.table if count else self.drop_zone)
@@ -2712,11 +2903,16 @@ class MainWindow(QMainWindow):
         else:
             self.btn_start.setText("Start")
             self.btn_start.setEnabled(bool(ready))
-            self.btn_start.setToolTip(
-                "Compress every waiting video (Ctrl+Enter)." if ready else "Add videos to the queue first."
-            )
+            if any(item.status in FINISHED for item in ready):
+                tip = "Compress every waiting video, and the finished ones the settings you changed affect (Ctrl+Enter)."
+            elif ready:
+                tip = "Compress every waiting video (Ctrl+Enter)."
+            else:
+                tip = "Everything in the queue is finished." if count else "Add videos to the queue first."
+            self.btn_start.setToolTip(tip)
 
         selected = self._selected_items() if count else []
+        self.btn_rescan.setEnabled(not self.running and not self.scans_pending)
         self.btn_remove.setEnabled(any(item is not self.current for item in selected))
         self.btn_clear.setEnabled(any(i.status in CLEARABLE for i in items))
         output_folder = self._output_folder()
@@ -2727,18 +2923,43 @@ class MainWindow(QMainWindow):
         if not self.running and not self.showing_summary:
             if self.scans_pending:
                 self.status_title.setText(f"Looking for videos in {self.scans_pending[0].name or self.scans_pending[0]}…")
-                found = f"{plural(self.scan_added, 'video')} found so far"
+                found = f"{plural(self.scan_added, 'new video' if self.rescan else 'video')} found so far"
                 self.status_detail.setText(f"{found}. You can press Start already: the rest join the queue as they're found.")
-            elif not count:
-                self.status_title.setText("Add some videos to get started.")
-                self.status_detail.setText("Drag them onto this window, or use Add files.")
-            elif ready:
-                total = sum(i.size for i in ready)
-                self.status_title.setText(f"{plural(len(ready), 'video')} ready, {human_size(total)} in total.")
-                self.status_detail.setText("Press Start when you're ready.")
             else:
-                self.status_title.setText("Everything in the queue is finished.")
-                self.status_detail.setText("Add more videos, or right-click a file to play or show it.")
+                title, detail = self._idle_status(ready, settings)
+                self.status_title.setText(title)
+                self.status_detail.setText(detail)
+
+    def _idle_status(self, ready: list[QueueItem], settings: JobSettings) -> tuple[str, str]:
+        """The status bar's title and detail while nothing runs: what Start would do."""
+        items = self.model.items
+        if not items:
+            return "Add some videos to get started.", "Drag them onto this window, or use Add files."
+        if ready:
+            again = sum(1 for item in ready if item.status in FINISHED)
+            total = human_size(sum(item.size for item in ready))
+            if again == len(ready):
+                return (
+                    f"{plural(again, 'finished video')} to compress again, {total} in total.",
+                    "The settings you changed affect them. Press Start when you're ready.",
+                )
+            title = f"{plural(len(ready), 'video')} ready, {total} in total."
+            if again:
+                return title, (
+                    f"{again:,} of them finished before, and the settings you changed affect them. "
+                    "Press Start when you're ready."
+                )
+            return title, "Press Start when you're ready."
+        title = "Everything in the queue is finished."
+        if not settings.replace:  # are copies only held back by being there already?
+            overwriting = replace(settings, overwrite=True)
+            blocked = sum(1 for item in items if item.worth_redoing(overwriting))
+            if blocked:
+                return title, (
+                    f"Tick “Replace outputs that already exist” to compress {plural(blocked, 'video')} "
+                    "again with these settings."
+                )
+        return title, "Add more videos, or right-click a file to play or show it."
 
     def closeEvent(self, event) -> None:
         if self.running:

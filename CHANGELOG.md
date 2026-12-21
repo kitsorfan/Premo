@@ -2,6 +2,17 @@
 
 All notable changes to Video Space Saver. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Run the queue again with new settings.** Once a batch is done, change a setting, and **Start** works again: it compresses the videos your change affects. Their results stay in the queue until you press it. Untick **Skip videos already in H.265 or AV1**, and the videos it skipped are compressed. Choose **Replace the originals** after making copies, and the originals are replaced. To make the copies again at another quality, tick **Replace outputs that already exist** too. Videos that replaced their originals are never compressed again.
+- **Rescan**, next to **Add folder**, looks in the folders you added again, as if you'd cleared the queue and added them anew: new videos join it, videos no longer there leave it, and the rest wait to be compressed again. Videos that replaced their originals stay done.
+
+### Changed
+
+- Searching a folder no longer adds the compressed videos the app has made since it opened, such as the `name_smaller.mp4` copies next to their originals.
+
 ## [1.5.0] - 2026-12-21
 
 Updating from inside the app starts with this version: download it once yourself, and later versions install with a click.
@@ -93,6 +104,7 @@ The first public release.
 - Linux: an AppImage for any distribution, and a .deb package for Ubuntu, Debian and their relatives.
 - FFmpeg is included in every download.
 
+[Unreleased]: https://github.com/kitsorfan/VideoSpaceSaver/compare/v1.5.0...HEAD
 [1.5.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.5.0
 [1.4.1]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.4.1
 [1.4.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.4.0
