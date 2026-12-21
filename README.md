@@ -4,9 +4,9 @@
 
 # Video Space Saver
 
-**Make videos smaller. Keep them looking the same.**
+**Make videos and photos smaller. Keep them looking the same.**
 
-Drag in your videos, press Start, and get copies that take a fraction of the space and are hard to tell from the originals.<br>
+Drag in your videos and photos, press Start, and get copies that take a fraction of the space and are hard to tell from the originals.<br>
 Free and open source, for Windows and Linux.
 
 [![Download the latest version](https://img.shields.io/github/v/release/kitsorfan/VideoSpaceSaver?label=Download&style=for-the-badge&color=4f8cff)](https://github.com/kitsorfan/VideoSpaceSaver/releases/latest)
@@ -22,20 +22,21 @@ Free and open source, for Windows and Linux.
 
 ## Features
 
-- **Drag and drop.** Drop videos or whole folders onto the window, subfolders included. On Windows you can also right-click videos and use **Send to**; on Linux, **Open With**.
+- **Drag and drop.** Drop videos, photos or whole folders onto the window, subfolders included. On Windows you can also right-click files and use **Send to**; on Linux, **Open With**.
 - **Looks the same, takes less space.** Five quality levels, calibrated with VMAF. The default, **Balanced**, is hard to tell from the original in normal viewing.
-- **Shrink a whole video library in place.** Add the folder that holds years of camera and phone videos, and choose **Replace the originals**. Each video, in every subfolder, is swapped for its smaller version. See [Shrink a whole folder in place](#shrink-a-whole-folder-in-place).
-- **Or keep your originals.** By default, each copy is saved next to its original as `name_smaller.mp4`, or in a folder you choose, with the subfolders mirrored.
-- **Keeps the recording date and place.** Videos keep the date they were recorded and, from phones, where and on which camera.
-- **Runs for days if it has to.** It keeps the computer awake until it's done, and an interrupted run never leaves a half-written video behind. It skips videos that are already H.265 or AV1, so running the same folder again only does the new ones.
+- **Photos too.** JPEGs often come out around half the size at the default quality, keeping their date, place and camera details. Choose **AVIF** for files about a third smaller again, or **JPEG, lossless** to save 5–10% without changing a pixel. PNGs are always made smaller without changing a pixel. Under **Compress**, choose videos, photos or both; each has its own **Quality** slider. See [Photos](#photos).
+- **Shrink a whole library in place.** Add the folder that holds years of camera and phone videos and photos, and choose **Replace the originals**. Each file, in every subfolder, is swapped for its smaller version. See [Shrink a whole folder in place](#shrink-a-whole-folder-in-place).
+- **Or keep your originals.** By default, each copy is saved next to its original as `name_smaller.mp4` or `name_smaller.jpg`, or in a folder you choose, with the subfolders mirrored.
+- **Keeps the recording date and place.** Videos keep the date they were recorded and, from phones, where and on which camera. Photos keep their EXIF details and colour profile.
+- **Runs for days if it has to.** It keeps the computer awake until it's done, and an interrupted run never leaves a half-written video behind. It skips videos that are already H.265 or AV1, so running the same folder again only does the new videos.
 - **Run it again.** After a batch, change a setting and press **Start** again: only the videos your change affects are compressed again. **Rescan** picks up videos added to your folders since.
 - **Fast on NVIDIA graphics cards.** Encodes with NVENC when there is a GeForce or RTX card, and with the CPU (x265) otherwise. If the card can't handle a video, that video is redone on the CPU.
 - **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
-- **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs.
+- **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs. Photos: `.jpg`, `.jpeg` and `.png`.
 - **Light or dark, like your system.** It follows your system's setting, and switches when you change it. Or pick **Light** or **Dark** under **Theme**, at the bottom of the window.
 - **Always tells you what's going on.** It shows progress, speed and time left, then how much space you saved. Every control explains itself when you hover over it.
 - **Updates itself.** Once a day it asks GitHub whether there's a newer version. If there is, it shows what's new, and installs it with a click once it has checked the download's signature. You can turn the daily check off.
-- **Nothing else to install.** FFmpeg is included, and the Windows installer needs no admin rights.
+- **Nothing else to install.** FFmpeg and jpegtran are included, and the Windows installer needs no admin rights.
 - **A command-line tool too**, with the same encoder, for scripts and batch jobs.
 
 ## Download and install
@@ -60,7 +61,7 @@ The portable zip needs no installing: unzip it anywhere and run `VideoSpaceSaver
 
 ### Linux
 
-**Ubuntu, Debian and their relatives:** install the .deb package. It adds Video Space Saver to your app menu and to **Open With** for videos.
+**Ubuntu, Debian and their relatives:** install the .deb package. It adds Video Space Saver to your app menu and to **Open With** for videos and photos.
 
 ```bash
 wget https://github.com/kitsorfan/VideoSpaceSaver/releases/latest/download/VideoSpaceSaver-amd64.deb
@@ -95,15 +96,16 @@ This also installs the `compress-video` command-line tool.
 
 ## How to use it
 
-1. Drag videos or folders onto the window, or click **Add files** or **Add folder**.
-2. Pick a quality and a speed. The defaults, **Balanced** and **Balanced**, suit most videos.
-3. Press **Start**.
+1. Drag videos, photos or folders onto the window, or click **Add files** or **Add folder**.
+2. Under **Compress**, choose **Videos and photos**, **Only videos** or **Only photos**. The queue shows only the files you chose.
+3. Pick a quality for videos and one for photos. The defaults, **Balanced**, suit most files.
+4. Press **Start**.
 
-Double-click a video in the queue to play it, or to find its compressed copy once it's done. Right-click for more. The app remembers your settings.
+Double-click a file in the queue to open it, or to find its compressed copy once it's done. Right-click for more. The app remembers your settings.
 
-When the queue is done, you can change a setting and press **Start** again. The app compresses again only the videos your change affects: untick **Skip videos already in H.265 or AV1** and the ones it skipped get compressed, or choose **Replace the originals** after making copies, and the originals are replaced. To make copies again at another quality, tick **Replace outputs that already exist** too.
+When the queue is done, you can change a setting and press **Start** again. The app compresses again only the files your change affects: untick **Skip videos already in H.265 or AV1** and the ones it skipped get compressed, or choose **Replace the originals** after making copies, and the originals are replaced. To make copies again at another quality, tick **Replace outputs that already exist** too.
 
-**Rescan** looks in the folders you added again, as if you'd cleared the queue and added them anew: new videos join it, videos no longer there leave it, and the rest wait to be compressed again. Videos that replaced their originals stay done, and the app never adds the compressed videos it made itself.
+**Rescan** looks in the folders you added again, as if you'd cleared the queue and added them anew: new videos and photos join it, files no longer there leave it, and the rest wait to be compressed again. Files that replaced their originals stay done, and the app never adds the compressed files it made itself.
 
 Press **F1**, or click **About Video Space Saver** at the bottom right, for the version and license, to check for updates, and to report a bug.
 
@@ -113,20 +115,20 @@ Before it installs anything, the app checks that the download matches the releas
 
 ### Shrink a whole folder in place
 
-For years of videos from cameras and phones, spread over many folders:
+For years of videos and photos from cameras and phones, spread over many folders:
 
-1. Click **Add folder** and pick the top folder. The app searches every subfolder and lists each video it finds. You can press **Start** before the search ends; the rest join the queue as they're found.
+1. Click **Add folder** and pick the top folder. The app searches every subfolder and lists each video and photo it finds. You can press **Start** before the search ends; the rest join the queue as they're found.
 2. Under **Save to**, choose **Replace the originals**.
 3. Press **Start**, and confirm.
 
-Each video is compressed next to its original as `name.compressing.mp4`, then checked: it must be as long as the original, and at least 5% smaller. Only then does it take the original's place, with the original's name and dates. MP4, MOV and M4V files keep their names; other formats get the new extension, so `clip.avi` becomes `clip.mp4`. A video that wouldn't shrink by 5% stays as it is.
+Each video is compressed next to its original as `name.compressing.mp4`, then checked: it must be as long as the original, and at least 5% smaller. Only then does it take the original's place, with the original's name and dates. MP4, MOV and M4V files keep their names; other formats get the new extension, so `clip.avi` becomes `clip.mp4`. A video that wouldn't shrink by 5% stays as it is. Photos must shrink by 5% too (2% for lossless JPEGs), and keep their names and dates, unless you choose AVIF: then `photo.jpg` becomes `photo.avif`.
 
 The originals go to the Recycle Bin (the Trash, on Linux), so you can get one back until you empty it. To free the space right away instead, untick **Move the originals to the Recycle Bin**, and they're deleted for good.
 
-A big library can take days. Leave **Keep the computer awake** ticked, and the computer won't go to sleep until the queue is finished; the screen can still turn off. If the run is interrupted anyway, add the same folder again: videos that are already done are in H.265, so they're skipped. Photos and other files are never touched.
+A big library can take days. Leave **Keep the computer awake** ticked, and the computer won't go to sleep until the queue is finished; the screen can still turn off. If the run is interrupted anyway, add the same folder again: videos that are already done are in H.265, so they're skipped, and photos that are already done wouldn't shrink enough to be replaced again. Other files are never touched, and neither are photos when **Compress** is set to **Only videos**.
 
 > [!TIP]
-> Try a small folder first, and check a few videos, before you start on the whole library.
+> Try a small folder first, and check a few videos and photos, before you start on the whole library.
 
 ### Which settings should I pick?
 
@@ -141,6 +143,25 @@ A big library can take days. Leave **Keep the computer awake** ticked, and the c
 - **Speed:** **Fast** finishes sooner, but its files come out 20–30% bigger. **Thorough** makes files a few percent smaller still, but takes longer.
 - **Codec:** **H.265** plays on almost any recent phone, TV or computer. **AV1** is 15–20% smaller, but older devices can't play it, and encoding it needs an NVIDIA RTX 40-series card or newer.
 - **Format:** **MP4** plays almost everywhere. **MKV** keeps every audio and subtitle track untouched.
+
+### Photos
+
+Photos have their own settings, under **Photos**, with their own **Quality** slider. The **Format** decides what happens to JPEGs:
+
+| Format | What you get |
+| --- | --- |
+| **JPEG** (default) | Opens everywhere. At **Balanced**, photos straight from a phone or camera often come out around half the size. |
+| AVIF | About a third smaller than JPEG at the same quality, but opening it needs Windows 11, Android 12, iOS 16 or newer. Each `photo.jpg` becomes `photo.avif`. |
+| JPEG, lossless | Every pixel stays the same, so JPEGs only get 5–10% smaller. The quality slider doesn't apply. |
+
+PNGs, such as screenshots, are always made smaller without changing a pixel, and stay PNGs.
+
+Photos keep their details: the date, place and camera (EXIF), XMP, and the colour profile. JPEGs keep all of these exactly as they were. AVIFs keep them too, and turn the picture the way the camera recorded it.
+
+A compressed photo has to be at least 5% smaller (2% for lossless), or the original stays as it is. So photos the app has already compressed are left alone the next time. The app also leaves alone:
+
+- **Photos that hold more than a picture**, such as motion photos with a short video, HDR photos with a gain map, or portrait photos with a depth map. Compressing them would lose that part.
+- **CMYK photos**, made for printing, when the format is AVIF, which can't keep their colours. Choose JPEG for those.
 
 ## Command-line tool
 
@@ -182,16 +203,17 @@ python -m venv .venv
 .venv/bin/python video_compressor_app.py
 ```
 
-You can pass videos or folders as arguments to queue them at start-up. On Linux, Qt needs a few system libraries; on Ubuntu: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0`.
+You can pass videos, photos or folders as arguments to queue them at start-up. On Linux, Qt needs a few system libraries; on Ubuntu: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0`.
 
 ### Run the tests
 
 ```bash
 .venv/bin/python -m pip install pytest
+.venv/bin/python build.py --fetch-jpegtran      # once: for lossless JPEGs
 .venv/bin/python -m pytest
 ```
 
-The tests encode generated clips with the command-line tool and with the app, in a folder tree of its own, including replacing the originals. They also check each way that replacing a file can go wrong, and the update checks and in-app updates against a stand-in for GitHub, including downloads that are damaged or wrongly signed.
+The tests encode generated clips and photos with the command-line tool and with the app, in a folder tree of its own, including replacing the originals. They also check each way that replacing a file can go wrong, and the update checks and in-app updates against a stand-in for GitHub, including downloads that are damaged or wrongly signed.
 
 ### Build the packages
 
@@ -224,8 +246,9 @@ The workflow signs the checksums with the Ed25519 private key in the repository'
 | `update_check.py` | Asking GitHub, once a day, whether there's a newer version. |
 | `update_install.py` | Downloading a newer version, checking it, and installing it from inside the app. |
 | `update_signing.py` | The key that release checksums are signed with, and checking their signature. |
-| `video_files.py` | Finding the videos in folder trees, and putting compressed videos in place, or in place of their originals. |
-| `build.py` | Builds the app with PyInstaller, then the Windows installer or the Linux packages. |
+| `photo_files.py` | Compressing photos: JPEG, AVIF, lossless JPEG with jpegtran, and lossless PNG. |
+| `video_files.py` | Finding the videos and photos in folder trees, and putting compressed files in place, or in place of their originals. |
+| `build.py` | Fetches jpegtran, builds the app with PyInstaller, then the Windows installer or the Linux packages. |
 | `installer.iss` | The Inno Setup script for the Windows installer. |
 | `tests/` | End-to-end tests. |
 | `.github/workflows/` | Tests on every push; builds and publishes releases on version tags. |
@@ -236,7 +259,7 @@ Bug reports and ideas are welcome: [open an issue](https://github.com/kitsorfan/
 
 ## License
 
-Video Space Saver is under the [MIT License](LICENSE). The downloads also include FFmpeg (GPL v3), Qt and PySide6 (LGPL v3) and the Python runtime, each under its own license: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Video Space Saver is under the [MIT License](LICENSE). The downloads also include FFmpeg (GPL v3), Qt and PySide6 (LGPL v3), Pillow, libjpeg-turbo and the Python runtime, each under its own license: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 <div align="center">
 <sub>Made by Kitsos Orfanopoulos · <a href="https://www.kitsorfan.com">www.kitsorfan.com</a></sub>

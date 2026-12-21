@@ -19,10 +19,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PIL import Image  # noqa: E402
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import compress_mp4  # noqa: E402
+import photo_files  # noqa: E402
 import video_compressor_app as app_module  # noqa: E402
 from encode_job import MediaInfo, probe  # noqa: E402
 from video_compressor_app import JobSettings, QueueItem, Skip, Status  # noqa: E402
@@ -308,4 +310,176 @@ def test_rescan_leaves_videos_that_replaced_their_originals_done(window, library
         "2019/beach.mp4": Status.DONE,
     }
     assert window.status_title.text().startswith("1 video ready")
-    assert window.status_detail.text().startswith("No new videos.")
+    assert window.status_detail.text().startswith("No new videos or photos.")
+
+
+# ---------------------------------------------------------------- photos
+
+
+def finished_photo(status: Status, skip: Skip | None = None, name: str = "IMG_0001.jpg") -> QueueItem:
+    item = QueueItem(path=Path(name), base_dir=Path("."), size=1000, info=MediaInfo(None, "jpeg", 480, 320))
+    item.status, item.skip, item.ran_with = status, skip, BEFORE
+    return item
+
+
+@pytest.mark.parametrize(
+    "item, change, expected",
+    [
+        # The videos' settings leave photos alone, and the other way round.
+        (finished_photo(Status.DONE), {"crf": 23, "overwrite": True}, False),
+        (finished_photo(Status.DONE), {"jpeg_quality": 90, "overwrite": True}, True),
+        (finished(Status.DONE), {"jpeg_quality": 90, "overwrite": True}, False),
+        (finished_photo(Status.DONE), {"avif_quality": 80, "overwrite": True}, False),  # JPEGs stay JPEGs
+        # AVIF copies are other files: made, overwrite or not.
+        (finished_photo(Status.DONE), {"photo_format": "avif"}, True),
+        # PNGs are always lossless: only where they go matters.
+        (finished_photo(Status.DONE, name="shot.png"), {"photo_format": "avif", "overwrite": True}, False),
+        (finished_photo(Status.DONE, name="shot.png"), {"replace": True}, True),
+        # A motion photo stays as it is, whatever the settings.
+        (finished_photo(Status.SKIPPED, Skip.EXTRAS), {"photo_format": "lossless"}, False),
+        (finished_photo(Status.SKIPPED, Skip.UNSUITABLE), {"photo_format": "jpeg"}, False),
+        (finished_photo(Status.SKIPPED, Skip.UNSUITABLE), {"photo_format": "lossless"}, True),
+        # Never a kind of file the settings leave out.
+        (finished_photo(Status.KEPT), {"jpeg_quality": 90, "kinds": frozenset({"video"})}, False),
+        (finished_photo(Status.KEPT), {"jpeg_quality": 90}, True),
+    ],
+)
+def test_a_finished_photo_is_redone_only_where_new_settings_would_change_it(
+    item: QueueItem, change: dict, expected: bool
+) -> None:
+    assert item.worth_redoing(replace(BEFORE, **change)) is expected
+
+
+def make_photo(path: Path, trailer: bytes = b"") -> Path:
+    """A phone photo: a quality-95 JPEG with the date and camera in its EXIF."""
+    from test_photo_files import phone_jpeg
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    phone_jpeg(path, orientation=1)
+    if trailer:
+        path.write_bytes(path.read_bytes() + trailer)
+    os.utime(path, (OLD, OLD))
+    return path
+
+
+@pytest.fixture
+def mixed_library(library: Path) -> Path:
+    """The videos of library, and photos: one to compress, a motion photo, and a screenshot."""
+    from test_photo_files import scene
+
+    make_photo(library / "2019" / "IMG_0001.jpg")
+    make_photo(library / "2019" / "MVIMG_0002.jpg", trailer=b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)) * 40)
+    scene().save(library / "Screenshot.png", compress_level=1)
+    return library
+
+
+def choose(win, kinds: str, photo_format: str = "jpeg") -> None:
+    win.kinds_combo.setCurrentIndex(win.kinds_combo.findData(kinds))
+    win.photo_format_combo.setCurrentIndex(win.photo_format_combo.findData(photo_format))
+
+
+def test_compress_shows_and_runs_only_the_kinds_chosen(window, mixed_library: Path) -> None:
+    choose(window, "both")
+    window.add_paths([mixed_library])
+    wait_until(lambda: not window.scans_pending)
+    assert sorted(statuses_of(window)) == [
+        "2019/IMG_0001.jpg", "2019/MVIMG_0002.jpg", "2019/already.mp4", "2019/beach.mp4", "Screenshot.png", "birthday.avi",
+    ]  # fmt: skip
+    assert window.queue_count.text() == "3 videos and 3 photos"
+
+    choose(window, "videos")
+    assert sorted(statuses_of(window)) == ["2019/already.mp4", "2019/beach.mp4", "birthday.avi"]
+    assert window.status_title.text().startswith("3 videos ready")
+
+    choose(window, "photos")
+    assert sorted(statuses_of(window)) == ["2019/IMG_0001.jpg", "2019/MVIMG_0002.jpg", "Screenshot.png"]
+    window.out_same.setChecked(True)
+    run(window)
+    assert statuses_of(window) == {
+        "Screenshot.png": Status.DONE,
+        "2019/IMG_0001.jpg": Status.DONE,
+        "2019/MVIMG_0002.jpg": Status.SKIPPED,
+    }
+    assert window.status_title.text().startswith("Done: 2 photos compressed")
+    assert "1 skipped, as they hold more than a photo" in window.status_detail.text()
+
+    choose(window, "both")  # the videos waited
+    assert window.status_title.text().startswith("3 videos ready")
+
+
+def test_replaces_photos_in_place_keeping_their_names_dates_and_metadata(window, mixed_library: Path) -> None:
+    choose(window, "photos")
+    window.out_replace.setChecked(True)
+    photo = mixed_library / "2019" / "IMG_0001.jpg"
+    motion = mixed_library / "2019" / "MVIMG_0002.jpg"
+    shot = mixed_library / "Screenshot.png"
+    sizes = {path: path.stat().st_size for path in (photo, motion, shot)}
+    shot_pixels = photo_files.probe_photo(shot), Image.open(shot).tobytes()
+
+    add_and_run(window, mixed_library)
+
+    assert window.status_title.text().startswith("Done: 2 photos replaced by smaller versions")
+    assert photo.stat().st_size < sizes[photo] * 0.8
+    assert abs(photo.stat().st_mtime - OLD) < 1
+    with Image.open(photo) as image:
+        assert image.getexif()[0x0132] == "2019:07:14 10:00:00"
+    assert motion.stat().st_size == sizes[motion]  # left as it is
+    assert shot.stat().st_size < sizes[shot]
+    assert (photo_files.probe_photo(shot), Image.open(shot).tobytes()) == shot_pixels
+    assert sorted(p.name for p in window.bin_folder.iterdir()) == ["IMG_0001.jpg", "Screenshot.png"]
+    assert (mixed_library / "birthday.avi").exists()  # videos weren't touched
+
+
+def test_photos_can_become_avif_copies(window, mixed_library: Path) -> None:
+    choose(window, "photos", "avif")
+    window.out_same.setChecked(True)
+
+    add_and_run(window, mixed_library)
+
+    made = sorted(p.relative_to(mixed_library).as_posix() for p in mixed_library.rglob("*_smaller.*"))
+    assert made == ["2019/IMG_0001_smaller.avif", "Screenshot_smaller.png"]
+    with Image.open(mixed_library / "2019" / "IMG_0001_smaller.avif") as image:
+        assert image.format == "AVIF"
+
+
+@pytest.mark.skipif(not photo_files.jpegtran_works(photo_files.find_jpegtran()), reason="no jpegtran")
+def test_lossless_jpegs_replace_their_originals_with_the_same_pixels(window, mixed_library: Path) -> None:
+    choose(window, "photos", "lossless")
+    window.out_replace.setChecked(True)
+    photo = mixed_library / "2019" / "IMG_0001.jpg"
+    pixels = Image.open(photo).tobytes()
+
+    add_and_run(window, mixed_library)
+
+    assert statuses_of(window)["2019/IMG_0001.jpg"] is Status.DONE
+    assert Image.open(photo).tobytes() == pixels
+
+
+def test_the_photo_and_video_sliders_are_separate(window, mixed_library: Path) -> None:
+    choose(window, "both")
+    window.out_same.setChecked(True)
+    window.chk_overwrite.setChecked(True)
+    add_and_run(window, mixed_library)
+    assert not window.btn_start.isEnabled()
+
+    window.quality_slider.setValue(window.quality_slider.value() + 1)
+    assert window.status_title.text().startswith("2 finished videos to compress again")
+    window.photo_quality_slider.setValue(window.photo_quality_slider.value() + 1)
+    assert window.status_title.text().startswith("2 finished videos and 1 photo to compress again")
+
+
+def test_copies_from_before_photos_keep_compressing_only_videos(window, tmp_path: Path) -> None:
+    window.close()  # saves its settings, as a copy from before photos came along would have
+    settings = app_module.QSettings()
+    settings.remove("kinds")
+    settings.sync()
+
+    older = app_module.MainWindow(FFMPEG, [])
+    try:
+        assert older.kinds_combo.currentData() == "videos"
+        assert not older.photo_section.isEnabled()
+    finally:
+        older.closing.set()
+        older.scanner.shutdown(wait=True)
+        older.pool.shutdown(wait=True)
+        older.deleteLater()

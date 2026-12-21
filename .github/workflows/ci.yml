@@ -35,5 +35,8 @@ jobs:
       - name: Install Python packages
         run: python -m pip install -r requirements-gui.txt pytest
 
+      - name: Fetch jpegtran, for the lossless JPEG tests
+        run: python build.py --fetch-jpegtran
+
       - name: Run the tests
         run: python -m pytest -v

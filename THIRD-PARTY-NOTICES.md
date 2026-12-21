@@ -12,6 +12,23 @@ The downloads include a copy of the FFmpeg program (`ffmpeg.exe` on Windows, `ff
 - The build comes from the [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) Python package. On Windows it is a [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) build.
 - FFmpeg's source code: <https://ffmpeg.org/download.html>. For the complete source code of the FFmpeg build in a particular release of Video Space Saver, [open an issue](https://github.com/kitsorfan/VideoSpaceSaver/issues); it will be provided for at least three years after that release.
 
+## libjpeg-turbo (jpegtran)
+
+The downloads include a copy of the jpegtran program (`jpegtran.exe` with `jpeg62.dll` on Windows, `jpegtran` with `libjpeg.so.62` on Linux), from libjpeg-turbo's official build. Video Space Saver runs it as a separate program to make JPEGs smaller without changing a pixel.
+
+- This software is based in part on the work of the Independent JPEG Group.
+- Copyright © the libjpeg-turbo project and the Independent JPEG Group.
+- Licensed under the **IJG License**, the **BSD 3-Clause License** and the **zlib License** (`libjpeg-turbo-LICENSE.md` and `libjpeg-turbo-README.ijg.txt`).
+- Source code: <https://github.com/libjpeg-turbo/libjpeg-turbo>.
+
+## Pillow, with its libraries
+
+Reads and writes photos: JPEG, PNG and AVIF.
+
+- Pillow: Copyright © 2010 Jeffrey 'Alex' Clark and contributors. The Python Imaging Library (PIL) it is based on: Copyright © 1997-2011 Secret Labs AB, and © 1995-2011 Fredrik Lundh and contributors. Licensed under the **MIT-CMU License** (`pillow-LICENSE`).
+- Pillow contains the image libraries it is built with, each under its own license. `pillow-LICENSE` holds all of their texts. They include libjpeg-turbo (based in part on the work of the Independent JPEG Group), libpng, zlib-ng, libwebp, libavif with the aom and dav1d codecs, Little CMS, libtiff and OpenJPEG.
+- Source code: <https://github.com/python-pillow/Pillow>.
+
 ## Qt, Qt for Python (PySide6) and Shiboken6
 
 The user interface is built with Qt 6 through PySide6.

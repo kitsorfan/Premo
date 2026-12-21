@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Video Space Saver: a desktop app around compress_mp4.py, for Windows and Linux.
+"""Video Space Saver: a desktop app around compress_mp4.py and photo_files.py, for Windows and Linux.
 
-Drop videos or folders onto the window, pick quality and format, press Start.
-Each file is re-encoded to H.265 (HEVC) or AV1 by FFmpeg, on the NVIDIA GPU when there is one,
-and saved as a copy or in place of the original.
+Drop videos, photos or folders onto the window, pick quality and format, press Start.
+Each video is re-encoded to H.265 (HEVC) or AV1 by FFmpeg, on the NVIDIA GPU when there is one.
+Each photo becomes a smaller JPEG or AVIF, or a smaller JPEG or PNG with the same pixels.
+Every file is saved as a copy or in place of the original.
 
     python video_compressor_app.py [videos or folders ...]
     python video_compressor_app.py --self-test    start up, check FFmpeg, and quit (for CI)
@@ -23,6 +24,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -93,10 +95,12 @@ from PySide6.QtWidgets import (
 )
 
 import compress_mp4
+import photo_files
 import update_install
 import update_signing
 import video_files
 from encode_job import NO_WINDOW, EncodeJob, MediaInfo, NvencSupport, Progress, detect_nvenc, probe
+from photo_files import PhotoJob, PhotoSettings
 from update_check import Updates
 from update_install import Install, UpdateDownload
 from video_files import COMPACT_CODECS, TRASH_NAME, Outcome, Verdict
@@ -109,7 +113,7 @@ SETTINGS_ORG, SETTINGS_APP = "kitsorfan", "VideoSpaceSaver"
 AUTHOR = "Kitsos Orfanopoulos"
 AUTHOR_SITE = "www.kitsorfan.com"
 REPO_URL = "https://github.com/kitsorfan/VideoSpaceSaver"
-TAGLINE = "Make videos smaller. Keep them looking the same."
+TAGLINE = "Make videos and photos smaller. Keep them looking the same."
 AUDIO_BITRATE = "192k"
 
 # (label, libx265 CRF, HEVC NVENC CQ, AV1 NVENC CQ, hint). Lower numbers mean better quality and bigger
@@ -123,6 +127,42 @@ QUALITY_LEVELS = [
     ("Near lossless", 20, 23, 28, "Largest files. Hard to tell apart even up close."),
 ]
 DEFAULT_QUALITY = 2
+
+# (label, JPEG quality, AVIF quality, hint), on the photos' own slider. JPEG's is adjusted to each
+# photo's own quality: see photo_files.jpeg_target_quality. Each level gives JPEG and AVIF about the
+# same SSIM, measured on photos saved as phones save them; AVIF files come out about a third smaller.
+PHOTO_QUALITY_LEVELS = [
+    ("Smallest file", 70, 55, "Visibly softer. Fine for sharing in a chat."),
+    ("Small", 78, 62, "Much smaller, with slight softening of fine detail."),
+    ("Balanced", 85, 70, "Hard to tell from the original in normal viewing."),
+    ("High", 90, 78, "For photos you want to print or edit."),
+    ("Near lossless", 94, 86, "Largest files. Hard to tell apart even up close."),
+]
+DEFAULT_PHOTO_QUALITY = 2
+
+# (label, value of JobSettings.photo_format, note)
+PHOTO_FORMATS = [
+    ("JPEG", "jpeg", "JPEG opens everywhere."),
+    ("AVIF", "avif", "AVIF is about a third smaller than JPEG, but needs Windows 11, Android 12, iOS 16 or newer."),
+    (
+        "JPEG, lossless",
+        "lossless",
+        "Every pixel stays the same, so JPEGs only get 5–10% smaller. The quality doesn't apply.",
+    ),
+]
+PNG_NOTE = "PNGs are always made smaller without changing a pixel."
+PHOTO_ENCODER_LABELS = {"jpeg": "JPEG", "avif": "AVIF", "lossless": "lossless JPEG", "png": "lossless PNG"}
+
+# (label, value kept in the settings, kinds of file, tooltip)
+KIND_CHOICES = [
+    ("Videos and photos", "both", frozenset({"video", "photo"}), "Compress every video and photo you add."),
+    ("Only videos", "videos", frozenset({"video"}), "Leave photos out of the queue, and alone."),
+    ("Only photos", "photos", frozenset({"photo"}), "Leave videos out of the queue, and alone."),
+]
+KINDS = {value: kinds for _, value, kinds, _ in KIND_CHOICES}
+NOUNS = {"both": "videos and photos", "videos": "videos", "photos": "photos"}
+NOUNS_OR = {"both": "videos or photos", "videos": "videos", "photos": "photos"}
+ALL_EXTENSIONS = compress_mp4.SUPPORTED_EXTENSIONS | photo_files.PHOTO_EXTENSIONS
 
 # (label, libx265 preset, libx265 CRF change, NVENC preset, NVENC tune, two-pass, hint).
 # The CRF change keeps the quality of each level the same whatever the speed; the "hq" tune
@@ -164,17 +204,17 @@ SURROUND_TIPS = {
     "Off: surround audio is mixed down to stereo, which plays everywhere.",
     "mkv": "MKV always keeps the original audio, surround included.",
 }
-ADD_FILES_TIP = "Pick one or more videos to compress."
-ADD_FOLDER_TIP = "Add every video in a folder and its subfolders."
+ADD_FILES_TIP = "Pick one or more videos or photos to compress."
+ADD_FOLDER_TIP = "Add every video and photo in a folder and its subfolders."
 RESCAN_TIP = (
     "Look in the folders you added again, as if you cleared the queue and added them anew:\n"
-    "new videos join it, videos no longer there leave it, and the rest wait to be compressed again.\n"
-    "Videos that replaced their originals stay done."
+    "new files join it, files no longer there leave it, and the rest wait to be compressed again.\n"
+    "Files that replaced their originals stay done."
 )
 REPLACE_TIP = (
-    "Each video is swapped for its compressed version, which keeps its name and dates.\n"
+    "Each video and photo is swapped for its compressed version, which keeps its name and dates.\n"
     "The compressed version is checked first, and must be at least "
-    f"{video_files.MIN_SAVING:.0%} smaller, or the original stays."
+    f"{video_files.MIN_SAVING:.0%} smaller ({video_files.LOSSLESS_MIN_SAVING:.0%} when lossless), or the original stays."
 )
 TRASH_TIP = (
     f"On: you can get an original back from the {TRASH_NAME}. The space is freed when you empty it.\n"
@@ -201,12 +241,16 @@ THEME_CHOICES = [
 ]
 THEME_SCHEMES = {value: scheme for _, value, scheme, _ in THEME_CHOICES}
 KEEP_NAME_HINTS = {  # see video_files.SAME_FORMAT
-    "mp4": "MP4, MOV and M4V files keep their names",
-    "mkv": "MKV files keep their names",
+    "mp4": "MP4, MOV and M4V videos keep their names",
+    "mkv": "MKV videos keep their names",
 }
 DROP_HINTS = {
-    False: "Each video gets a smaller copy; your originals are never changed.",
-    True: "Each video is replaced by a smaller version of itself.",
+    False: "Each file gets a smaller copy; your originals are never changed.",
+    True: "Each file is replaced by a smaller version of itself.",
+}
+DROP_FORMATS = {
+    "video": "MP4, MOV, MKV, AVI, MTS, WebM and more",
+    "photo": "JPEG and PNG photos",
 }
 
 
@@ -357,7 +401,18 @@ CLEARABLE = {Status.DONE, Status.KEPT, Status.SKIPPED}
 
 class Skip(Enum):
     EXISTS = "exists"  # the compressed copy, or a file with the name it would take, is already there
-    COMPACT = "compact"  # already H.265 or AV1
+    COMPACT = "compact"  # a video already in H.265 or AV1
+    EXTRAS = "extras"  # a photo that holds more than the picture: see photo_files.unsuitable
+    UNSUITABLE = "unsuitable"  # a photo the chosen format can't hold
+
+
+@dataclass(frozen=True)
+class SkipReason:
+    """Why a file was left as it is, found as its turn came: a few words for the queue, and more for a tooltip."""
+
+    skip: Skip
+    detail: str
+    note: str
 
 
 @dataclass(eq=False)
@@ -365,6 +420,7 @@ class QueueItem:
     path: Path
     base_dir: Path  # the folder the user added, so its subfolders can be mirrored in a custom output folder
     size: int
+    media: str = ""  # "video", "jpeg" or "png", from the name: set on creation
     info: MediaInfo | None = None
     status: Status = Status.WAITING
     progress: float | None = None
@@ -380,6 +436,18 @@ class QueueItem:
     detail: str = ""
     note: str = ""  # more about the result, for its tooltip
     error: str = ""
+
+    def __post_init__(self) -> None:
+        self.media = self.media or photo_files.media_of(self.path)
+
+    @property
+    def kind(self) -> str:
+        """"video" or "photo"."""
+        return "video" if self.media == "video" else "photo"
+
+    @property
+    def noun(self) -> str:
+        return self.kind
 
     @property
     def label(self) -> str:
@@ -397,15 +465,22 @@ class QueueItem:
     def worth_redoing(self, now: JobSettings) -> bool:
         """Whether this finished video would turn out differently with the settings now than in its last run.
 
-        Never for a video that took its original's place, as the original is gone.
+        Never for a file that took its original's place, as the original is gone, nor for a kind
+        of file these settings leave alone.
         """
         before = self.ran_with
         if self.status not in FINISHED or before is None or now == before or self.replaced:
             return False
-        looks_different = now.look() != before.look()
-        goes_elsewhere = now.destination() != before.destination()
+        if self.kind not in now.kinds:
+            return False
+        looks_different = now.look(self.media) != before.look(self.media)
+        goes_elsewhere = now.destination(self.media) != before.destination(self.media)
         if self.status is Status.SKIPPED and self.skip is Skip.COMPACT:
             return self.info is None or self.info.codec not in now.skip_codecs
+        if self.status is Status.SKIPPED and self.skip is Skip.EXTRAS:
+            return False  # no setting changes what it holds
+        if self.status is Status.SKIPPED and self.skip is Skip.UNSUITABLE:
+            return looks_different
         if self.status is Status.SKIPPED:  # its compressed copy, or a file with its name, was there already
             return goes_elsewhere or now.overwrite
         if self.status is Status.DONE:  # its copy is there now
@@ -426,12 +501,34 @@ class JobSettings:
     output_dir: Path | None  # None: next to each original, or in its place
     overwrite: bool
     keep_surround: bool
-    replace: bool = False  # put each compressed video in place of its original
+    replace: bool = False  # put each compressed file in place of its original
     trash: bool = True  # when replacing: move originals to the Recycle Bin, rather than delete them
     skip_codecs: frozenset[str] = frozenset()  # leave videos in these codecs alone
+    kinds: frozenset[str] = frozenset({"video", "photo"})  # what to compress: see KIND_CHOICES
+    photo_format: str = "jpeg"  # what JPEGs become: "jpeg", "avif" or "lossless"
+    jpeg_quality: int = 85
+    avif_quality: int = 70
 
-    def look(self) -> tuple:
-        """What decides how a compressed video turns out."""
+    def photo_settings(self) -> PhotoSettings:
+        return PhotoSettings(self.photo_format, self.jpeg_quality, self.avif_quality)
+
+    def extension(self, media: str) -> str:
+        """The extension, without the dot, of the compressed version of a "video", "jpeg" or "png"."""
+        return self.container if media == "video" else photo_files.output_extension(media, self.photo_format)
+
+    def min_saving(self, media: str) -> float:
+        """How much smaller a compressed file must be to replace its original."""
+        if media != "video" and photo_files.is_lossless(media, self.photo_format):
+            return video_files.LOSSLESS_MIN_SAVING
+        return video_files.MIN_SAVING
+
+    def look(self, media: str = "video") -> tuple:
+        """What decides how the compressed version of a "video", "jpeg" or "png" turns out."""
+        if media == "png":
+            return ("png",)  # always lossless
+        if media == "jpeg":
+            quality = {"jpeg": self.jpeg_quality, "avif": self.avif_quality}.get(self.photo_format)
+            return (self.photo_format, quality)
         return (
             self.encoder,
             self.crf,
@@ -444,9 +541,9 @@ class JobSettings:
             self.keep_surround,
         )
 
-    def destination(self) -> tuple:
-        """What decides where a compressed video goes."""
-        return (self.replace, self.container, self.output_dir)
+    def destination(self, media: str = "video") -> tuple:
+        """What decides where the compressed version of a "video", "jpeg" or "png" goes."""
+        return (self.replace, self.extension(media), self.output_dir)
 
 
 # ---------------------------------------------------------------- helpers
@@ -558,7 +655,7 @@ class SleepBlocker:
             if tool:
                 try:
                     self._inhibitor = subprocess.Popen(
-                        [tool, "--what=sleep", f"--who={APP_NAME}", "--why=Compressing videos", "--mode=block", "cat"],
+                        [tool, "--what=sleep", f"--who={APP_NAME}", "--why=Compressing videos and photos", "--mode=block", "cat"],
                         stdin=subprocess.PIPE,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
@@ -587,6 +684,24 @@ def progress_label(item: QueueItem) -> str:
 
 def plural(count: int, word: str) -> str:
     return f"{count:,} {word}{'s' if count != 1 else ''}"
+
+
+def count_words(videos: int, photos: int, adjective: str = "") -> str:
+    """"3 videos and 120 photos", "1 new photo", "0 videos"."""
+    video, photo = f"{adjective} video".strip(), f"{adjective} photo".strip()
+    if videos and photos:
+        return f"{plural(videos, video)} and {plural(photos, 'photo')}"
+    return plural(photos, photo) if photos else plural(videos, video)
+
+
+def describe(items, adjective: str = "") -> str:
+    """How many videos and photos there are among items, as count_words says it."""
+    kinds = Counter(item.kind for item in items)
+    return count_words(kinds["video"], kinds["photo"], adjective)
+
+
+def is_or_are(count: int) -> str:
+    return "is" if count == 1 else "are"
 
 
 def short_error(error_text: str) -> str:
@@ -791,6 +906,8 @@ QFrame#card[active="true"] {{ border: 1px solid {t.accent}; }}
 QLabel {{ background: transparent; }}
 QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget, QWidget#settingsBody {{ background: transparent; }}
 QLabel#cardTitle {{ font-size: 13pt; font-weight: 600; }}
+QLabel#sectionTitle {{ font-size: 11pt; font-weight: 600; padding-top: 6px; }}
+QLabel#sectionTitle:disabled {{ color: {t.disabled}; }}
 QLabel#fieldLabel {{ color: {t.muted}; font-weight: 600; }}
 QLabel#fieldLabel:disabled, QLabel#hint:disabled {{ color: {t.disabled}; }}
 QLabel#hint, QLabel#count {{ color: {t.muted}; font-size: 9pt; }}
@@ -919,21 +1036,41 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: 
 
 
 class QueueModel(QAbstractTableModel):
-    COLUMNS = ("File", "Video", "Size", "Status", "Result")
+    """The queue: every file added, in all_items, and the rows shown, in items: the kinds chosen."""
+
+    COLUMNS = ("File", "Details", "Size", "Status", "Result")
     COLUMN_TIPS = (
-        "The original video, in its subfolder of the folder you added. Hover over a name to see where it is.",
-        "Length and resolution.",
+        "The original file, in its subfolder of the folder you added. Hover over a name to see where it is.",
+        "Length and resolution of a video; width and height of a photo.",
         "Size of the original.",
-        "Hover over a video that failed or was skipped to see why.",
-        "Size of the compressed video, and how it compares with the original.",
+        "Hover over a file that failed or was skipped to see why.",
+        "Size of the compressed file, and how it compares with the original.",
     )
     STATUS_COLUMN = 3
     RESULT_COLUMN = 4
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self.items: list[QueueItem] = []
+        self.all_items: list[QueueItem] = []
+        self.items: list[QueueItem] = []  # the shown ones
+        self.kinds: frozenset[str] = frozenset({"video", "photo"})
         self._keys: set[str] = set()
+        self._rows: dict[int, int] = {}  # id(item) -> its row, for the shown ones
+
+    def set_kinds(self, kinds: frozenset[str]) -> list[QueueItem]:
+        """Show only these kinds of file; returns the ones that weren't shown before."""
+        if kinds == self.kinds:
+            return []
+        before = {id(item) for item in self.items}
+        self.beginResetModel()
+        self.kinds = kinds
+        self.items = [item for item in self.all_items if item.kind in kinds]
+        self._index_rows()
+        self.endResetModel()
+        return [item for item in self.items if id(item) not in before]
+
+    def _index_rows(self) -> None:
+        self._rows = {id(item): row for row, item in enumerate(self.items)}
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self.items)
@@ -972,6 +1109,8 @@ class QueueModel(QAbstractTableModel):
         if column == 1:
             if item.info is None:
                 return "…"
+            if item.kind == "photo":
+                return f"{item.info.width} × {item.info.height}" if item.info.width else "–"
             parts = [human_duration(item.info.duration) if item.info.duration else "", resolution_label(item.info)]
             return "  ·  ".join(p for p in parts if p) or "–"
         if column == 2:
@@ -984,7 +1123,7 @@ class QueueModel(QAbstractTableModel):
         if column == 0:
             return str(item.path)
         if column == 1 and item.info and item.info.codec:
-            return f"{item.info.codec}, {item.info.width} × {item.info.height}"
+            return f"{item.info.codec.upper() if item.kind == 'photo' else item.info.codec}, {item.info.width} × {item.info.height}"
         if column in (self.STATUS_COLUMN, self.RESULT_COLUMN):
             if item.error:
                 return item.error
@@ -999,7 +1138,8 @@ class QueueModel(QAbstractTableModel):
         return None
 
     def add(self, entries: list[tuple[Path, Path, int]]) -> list[QueueItem]:
-        """Add (path, folder it was found in, size) entries; returns the ones not already queued."""
+        """Add (path, folder it was found in, size) entries; returns the ones not already queued,
+        shown or not."""
         new: list[QueueItem] = []
         for path, base_dir, size in entries:
             key = path_key(path)
@@ -1007,10 +1147,13 @@ class QueueModel(QAbstractTableModel):
                 continue
             self._keys.add(key)
             new.append(QueueItem(path=path, base_dir=base_dir, size=size))
-        if new:
+        self.all_items.extend(new)
+        shown = [item for item in new if item.kind in self.kinds]
+        if shown:
             first = len(self.items)
-            self.beginInsertRows(QModelIndex(), first, first + len(new) - 1)
-            self.items.extend(new)
+            self.beginInsertRows(QModelIndex(), first, first + len(shown) - 1)
+            self.items.extend(shown)
+            self._rows.update((id(item), first + n) for n, item in enumerate(shown))
             self.endInsertRows()
         return new
 
@@ -1026,13 +1169,14 @@ class QueueModel(QAbstractTableModel):
             self.beginResetModel()
             self.items = [item for item in self.items if id(item) not in doomed_ids]
             self.endResetModel()
-        self._keys = {path_key(item.path) for item in self.items}
+        self.all_items = [item for item in self.all_items if id(item) not in doomed_ids]
+        self._index_rows()
+        self._keys = {path_key(item.path) for item in self.all_items}
 
     def refresh(self, item: QueueItem) -> None:
-        for row, candidate in enumerate(self.items):
-            if candidate is item:
-                self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.COLUMNS) - 1))
-                return
+        row = self._rows.get(id(item))
+        if row is not None and row < len(self.items) and self.items[row] is item:
+            self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.COLUMNS) - 1))
 
     def refresh_all(self) -> None:
         if self.items:
@@ -1089,17 +1233,18 @@ class Bridge(QObject):
 
     probed = Signal(object, object)  # QueueItem, MediaInfo
     gpu_checked = Signal(object)  # NvencSupport
+    jpegtran_checked = Signal(object)  # its path, or None when there's no working jpegtran
     found = Signal(object)  # list of (path, folder added, size)
     scan_finished = Signal(object)  # the folder
 
 
 @dataclass
 class Rescan:
-    """A search of the queue's folders again: the videos queued from them, and which of those it has found."""
+    """A search of the queue's folders again: the files queued from them, and which of those it has found."""
 
     rows: dict[str, QueueItem]  # by path_key
     seen: set[str] = field(default_factory=set)
-    gone: int = 0  # videos added on their own that were no longer there
+    gone: list[QueueItem] = field(default_factory=list)  # files added on their own that were no longer there
     started: float = field(default_factory=time.monotonic)
 
 
@@ -1116,7 +1261,7 @@ class Placement:
 class EncodeThread(QThread):
     """Probes a video if need be, encodes it, then checks the result and puts it in place.
 
-    Afterwards, skipped_codec says why it wasn't encoded, or outcome what became of the files.
+    Afterwards, skip says why it wasn't encoded, or outcome what became of the files.
     With neither, the encode failed or was cancelled, and the unfinished file is still there.
     """
 
@@ -1128,7 +1273,7 @@ class EncodeThread(QThread):
         super().__init__()
         self.job = job
         self.info = info
-        self.skipped_codec: str | None = None
+        self.skip: SkipReason | None = None
         self.outcome: Outcome | None = None
         self._ffmpeg = ffmpeg
         self._source = source
@@ -1139,7 +1284,13 @@ class EncodeThread(QThread):
         if self.info is None:
             self.info = probe(self._ffmpeg, self._source)
         if self.info.codec in self._skip_codecs:
-            self.skipped_codec = self.info.codec
+            codec = COMPACT_CODECS[self.info.codec]
+            self.skip = SkipReason(
+                Skip.COMPACT,
+                f"Already {codec}",
+                f"This video is already compressed with {codec}. Untick "
+                "“Skip videos already in H.265 or AV1” to compress it anyway.",
+            )
             return
         if self.job.duration is None:
             self.job.duration = self.info.duration
@@ -1162,11 +1313,58 @@ class EncodeThread(QThread):
         )
 
 
+class PhotoThread(QThread):
+    """Compresses a photo, unless it's better left alone, then puts the result in place.
+
+    The same afterwards as EncodeThread: skip, or outcome, or neither when it failed or was cancelled.
+    """
+
+    progressed = Signal(object)  # Progress
+
+    def __init__(self, job: PhotoJob, source: Path, info: MediaInfo | None, placement: Placement, min_saving: float) -> None:
+        super().__init__()
+        self.job = job
+        self.info = info
+        self.skip: SkipReason | None = None
+        self.outcome: Outcome | None = None
+        self._source = source
+        self._placement = placement
+        self._min_saving = min_saving
+
+    def run(self) -> None:
+        if self.info is None:
+            self.info = photo_files.probe_photo(self._source)
+        unsuitable = photo_files.unsuitable(self._source, self.job.settings.format)
+        if unsuitable is not None:
+            self.skip = SkipReason(Skip.EXTRAS if unsuitable.extras else Skip.UNSUITABLE, unsuitable.detail, unsuitable.note)
+            return
+        self.job.run(self.progressed.emit)
+        if self.job.returncode == 0 and not self.job.cancelled:
+            self.outcome = self._put_in_place()
+
+    def _put_in_place(self) -> Outcome:
+        place = self._placement
+        if place.final is None:
+            assert place.output is not None
+            return video_files.save_copy(place.partial, place.output, noun="photo")
+        return video_files.replace_original(
+            original=self._source,
+            partial=place.partial,
+            final=place.final,
+            original_info=None,
+            copy_info=None,
+            trash=move_to_trash if place.trash else None,
+            problem="",  # PhotoJob checked it as it made it
+            min_saving=self._min_saving,
+            noun="photo",
+        )
+
+
 def scan_folder(folder: Path, found, stop: threading.Event) -> None:
-    """Find the videos in folder, passing them to found in batches, so the queue fills as it goes."""
+    """Find the videos and photos in folder, passing them to found in batches, so the queue fills as it goes."""
     batch: list[tuple[Path, Path, int]] = []
     last_sent = time.monotonic()
-    for path, size in video_files.find_videos(folder, compress_mp4.SUPPORTED_EXTENSIONS, stop.is_set):
+    for path, size in video_files.find_videos(folder, ALL_EXTENSIONS, stop.is_set):
         batch.append((path, folder, size))
         if len(batch) >= 500 or time.monotonic() - last_sent > 0.3:
             found(batch)
@@ -1187,9 +1385,9 @@ class DropZone(QFrame):
 
         icon = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         icon.setPixmap(app_icon().pixmap(88, 88))
-        title = QLabel("Drop videos or folders here", objectName="dropTitle", alignment=Qt.AlignmentFlag.AlignCenter)
+        self.title = title = QLabel(objectName="dropTitle", alignment=Qt.AlignmentFlag.AlignCenter)
         self.subtitle = subtitle = QLabel(objectName="hint", alignment=Qt.AlignmentFlag.AlignCenter)
-        self.set_replacing(False)
+        self.set_text("both", False)
         buttons = QHBoxLayout()
         buttons.addStretch()
         for text, tip, slot in (
@@ -1209,10 +1407,12 @@ class DropZone(QFrame):
         layout.addSpacing(6)
         layout.addLayout(buttons)
 
-    def set_replacing(self, replacing: bool) -> None:
-        self.subtitle.setText(
-            f"MP4, MOV, MKV, AVI, MTS, WebM and more. Folders include their subfolders.\n{DROP_HINTS[replacing]}"
-        )
+    def set_text(self, choice: str, replacing: bool) -> None:
+        """Say what can be dropped: choice is one of KIND_CHOICES' values."""
+        nouns = {"both": "videos, photos", "videos": "videos", "photos": "photos"}[choice]
+        self.title.setText(f"Drop {nouns} or folders here")
+        formats = "; ".join(DROP_FORMATS[kind] for kind in ("video", "photo") if kind in KINDS[choice])
+        self.subtitle.setText(f"{formats}. Folders include their subfolders.\n{DROP_HINTS[replacing]}")
 
 
 def set_active(widget: QWidget, active: bool) -> None:
@@ -1252,7 +1452,7 @@ def license_markdown() -> str:
         f"{APP_NAME} is under the [MIT License]({REPO_URL}/blob/main/LICENSE)."
     )
     notices = read_license_file("THIRD-PARTY-NOTICES.md", "THIRD-PARTY-NOTICES.md") or (
-        f"It uses FFmpeg, Qt and PySide6, each under its own license: "
+        f"It uses FFmpeg, Qt, PySide6, Pillow and libjpeg-turbo, each under its own license: "
         f"see [THIRD-PARTY-NOTICES.md]({REPO_URL}/blob/main/THIRD-PARTY-NOTICES.md)."
     )
     # Shrink the notices' headings to fit a small window.
@@ -1351,7 +1551,7 @@ class AboutDialog(QDialog):
         layout.addWidget(
             QLabel(
                 f"{APP_NAME} is free and open source under the MIT License. "
-                "It includes FFmpeg (GPL v3) and Qt (LGPL v3), each under its own license.",
+                "It includes FFmpeg (GPL v3), Qt (LGPL v3), Pillow and libjpeg-turbo, each under its own license.",
                 objectName="hint",
                 wordWrap=True,
             )
@@ -1606,6 +1806,35 @@ class UpdateDialog(QDialog):
 # ---------------------------------------------------------------- main window
 
 
+def working_jpegtran() -> str | None:
+    jpegtran = photo_files.find_jpegtran()
+    return jpegtran if photo_files.jpegtran_works(jpegtran) else None
+
+
+@dataclass
+class BatchSizes:
+    """Running totals for the progress bar, so a batch of many thousands of photos doesn't add them all up per photo."""
+
+    total: int = 0  # bytes in the batch
+    finished: int = 0  # bytes of its finished files
+    skipped: int = 0  # bytes of those that were skipped, which took no time
+    count: int = 0  # how many files have finished
+
+    @classmethod
+    def of(cls, batch: list[QueueItem]) -> BatchSizes:
+        sizes = cls(total=sum(item.size for item in batch))
+        for item in batch:
+            if item.status in FINISHED:
+                sizes.add_finished(item)
+        return sizes
+
+    def add_finished(self, item: QueueItem) -> None:
+        self.finished += item.size
+        self.count += 1
+        if item.status is Status.SKIPPED:
+            self.skipped += item.size
+
+
 class MainWindow(QMainWindow):
     def __init__(self, ffmpeg: str, initial_paths: list[Path]) -> None:
         super().__init__()
@@ -1615,6 +1844,7 @@ class MainWindow(QMainWindow):
         self.bridge = Bridge(self)
         self.bridge.probed.connect(self._on_probed)
         self.bridge.gpu_checked.connect(self._on_gpu_checked)
+        self.bridge.jpegtran_checked.connect(self._on_jpegtran_checked)
         self.bridge.found.connect(self._on_found_in_folder)
         self.bridge.scan_finished.connect(self._on_scan_finished)
         self.pool = ThreadPoolExecutor(max_workers=3)
@@ -1622,7 +1852,8 @@ class MainWindow(QMainWindow):
         self.scanner = ThreadPoolExecutor(max_workers=1)
         self.closing = threading.Event()
         self.scans_pending: list[Path] = []
-        self.scan_found = self.scan_added = 0
+        self.scan_found = 0  # files the searches found, queued already or not
+        self.scan_new: Counter[str] = Counter()  # the ones they added, by kind, shown or not
         self.added_folders: dict[str, Path] = {}  # by path_key: the folders Rescan can search again
         self.rescan: Rescan | None = None  # while one runs
         self.outputs_made: set[str] = set()  # path_keys of the compressed videos made since the app opened
@@ -1634,12 +1865,16 @@ class MainWindow(QMainWindow):
         self.restart_command: list[str] | None = None  # started once the window has closed, to finish an update
 
         self.nvenc: NvencSupport | None = None  # None until the start-up check reports
+        self.jpegtran: str | None = None  # for lossless JPEGs: see _on_jpegtran_checked
+        self.jpegtran_checked = False
         self.running = False
         self.stop_requested = False
         self.showing_summary = False
         self.thread: EncodeThread | None = None
         self.current: QueueItem | None = None
         self.batch: list[QueueItem] = []
+        self.batch_cursor = 0  # where to look for the next waiting file in batch
+        self.batch_sizes = BatchSizes()
         self.batch_started = 0.0
         self.job_settings: JobSettings | None = None
         self.claimed_outputs: set[str] = set()
@@ -1661,6 +1896,7 @@ class MainWindow(QMainWindow):
         self._show_update_notice()
 
         self.pool.submit(lambda: self.bridge.gpu_checked.emit(detect_nvenc(self.ffmpeg)))
+        self.pool.submit(lambda: self.bridge.jpegtran_checked.emit(working_jpegtran()))
         if initial_paths:
             self.add_paths(initial_paths)
 
@@ -1711,8 +1947,8 @@ class MainWindow(QMainWindow):
         self.btn_add_files.setToolTip(ADD_FILES_TIP)
         self.btn_add_folder.setToolTip(ADD_FOLDER_TIP)
         self.btn_rescan.setToolTip(RESCAN_TIP)
-        self.btn_remove.setToolTip("Take the selected videos out of the queue (Delete key). The files stay on disk.")
-        self.btn_clear.setToolTip("Take compressed and skipped videos out of the list. The files stay on disk.")
+        self.btn_remove.setToolTip("Take the selected files out of the queue (Delete key). The files stay on disk.")
+        self.btn_clear.setToolTip("Take compressed and skipped files out of the list. The files stay on disk.")
         self.btn_add_files.clicked.connect(self._choose_files)
         self.btn_add_folder.clicked.connect(self._choose_folder)
         self.btn_rescan.clicked.connect(self._rescan)
@@ -1735,6 +1971,7 @@ class MainWindow(QMainWindow):
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)  # quick with many thousands of rows
         header_view = self.table.horizontalHeader()
         header_view.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header_view.setHighlightSections(False)
@@ -1760,7 +1997,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.table)
         layout.addWidget(self.stack, 1)
         self.table_hint = QLabel(
-            "Double-click a video to play it, or to find its compressed copy once it's done. "
+            "Double-click a file to open it, or to find its compressed copy once it's done. "
             "Right-click for more.",
             objectName="hint",
             wordWrap=True,
@@ -1786,53 +2023,78 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 12, 4)
         layout.setSpacing(5)
+        tip_role = Qt.ItemDataRole.ToolTipRole
 
-        def field(label: str, value: QLabel | None = None) -> None:
-            layout.addSpacing(8)
+        def field(target: QVBoxLayout, label: str, value: QLabel | None = None) -> None:
+            target.addSpacing(8)
             row = QHBoxLayout()
             row.addWidget(QLabel(label, objectName="fieldLabel"))
             row.addStretch()
             if value is not None:
                 row.addWidget(value)
-            layout.addLayout(row)
+            target.addLayout(row)
 
-        field("Encoder")
-        tip_role = Qt.ItemDataRole.ToolTipRole
+        def section(title: str) -> tuple[QWidget, QVBoxLayout]:
+            """A part of the settings with its own title, which can be turned off as a whole."""
+            widget = QWidget()
+            box = QVBoxLayout(widget)
+            box.setContentsMargins(0, 10, 0, 0)
+            box.setSpacing(5)
+            box.addWidget(QLabel(title, objectName="sectionTitle"))
+            layout.addWidget(widget)
+            return widget, box
+
+        def quality_slider(target: QVBoxLayout, levels: int) -> QSlider:
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(0, levels - 1)
+            slider.setPageStep(1)
+            slider.setCursor(Qt.CursorShape.PointingHandCursor)
+            row = QHBoxLayout()
+            row.addWidget(QLabel("Smaller", objectName="hint"))
+            row.addWidget(slider, 1)
+            row.addWidget(QLabel("Better", objectName="hint"))
+            target.addLayout(row)
+            return slider
+
+        field(layout, "Compress")
+        self.kinds_combo = QComboBox()
+        for label, value, _, tip in KIND_CHOICES:
+            self.kinds_combo.addItem(label, value)
+            self.kinds_combo.setItemData(self.kinds_combo.count() - 1, tip, tip_role)
+        self.kinds_combo.setToolTip("Which files in what you add get compressed: videos, photos, or both.")
+        self.kinds_combo.currentIndexChanged.connect(self._update_kinds)
+        layout.addWidget(self.kinds_combo)
+
+        # ---- videos
+        self.video_section, videos = section("Videos")
+        field(videos, "Encoder")
         self.encoder_combo = QComboBox()
         for label, value, tip in ENCODER_MODES:
             self.encoder_combo.addItem(label, value)
             self.encoder_combo.setItemData(self.encoder_combo.count() - 1, tip, tip_role)
         self.encoder_combo.currentIndexChanged.connect(self._update_encoder_hint)
         self.encoder_hint = QLabel(objectName="hint", wordWrap=True)
-        layout.addWidget(self.encoder_combo)
-        layout.addWidget(self.encoder_hint)
+        videos.addWidget(self.encoder_combo)
+        videos.addWidget(self.encoder_hint)
 
         self.quality_value = QLabel(objectName="valueLabel")
-        field("Quality", self.quality_value)
-        self.quality_slider = QSlider(Qt.Orientation.Horizontal)
-        self.quality_slider.setRange(0, len(QUALITY_LEVELS) - 1)
-        self.quality_slider.setPageStep(1)
-        self.quality_slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        field(videos, "Quality", self.quality_value)
+        self.quality_slider = quality_slider(videos, len(QUALITY_LEVELS))
         self.quality_slider.valueChanged.connect(self._update_quality_label)
-        slider_row = QHBoxLayout()
-        slider_row.addWidget(QLabel("Smaller", objectName="hint"))
-        slider_row.addWidget(self.quality_slider, 1)
-        slider_row.addWidget(QLabel("Better", objectName="hint"))
         self.quality_hint = QLabel(objectName="hint", wordWrap=True)
-        layout.addLayout(slider_row)
-        layout.addWidget(self.quality_hint)
+        videos.addWidget(self.quality_hint)
 
-        field("Speed")
+        field(videos, "Speed")
         self.speed_combo = QComboBox()
         for label, *_, hint in SPEED_LEVELS:
             self.speed_combo.addItem(label)
             self.speed_combo.setItemData(self.speed_combo.count() - 1, hint, tip_role)
         self.speed_combo.currentIndexChanged.connect(self._update_speed_hint)
         self.speed_hint = QLabel(objectName="hint", wordWrap=True)
-        layout.addWidget(self.speed_combo)
-        layout.addWidget(self.speed_hint)
+        videos.addWidget(self.speed_combo)
+        videos.addWidget(self.speed_hint)
 
-        layout.addSpacing(8)
+        videos.addSpacing(8)
         codec_format = QGridLayout()
         codec_format.setHorizontalSpacing(10)
         codec_format.setVerticalSpacing(5)
@@ -1854,18 +2116,51 @@ class MainWindow(QMainWindow):
         self.codec_combo.currentIndexChanged.connect(self._update_codec_hint)
         self.format_combo.currentIndexChanged.connect(self._update_codec_hint)
         self.format_combo.currentIndexChanged.connect(self._update_output_labels)
-        layout.addLayout(codec_format)
-        layout.addWidget(self.codec_hint)
+        videos.addLayout(codec_format)
+        videos.addWidget(self.codec_hint)
 
-        field("Save to")
-        self.out_same = QRadioButton()
+        videos.addSpacing(8)
+        self.chk_skip_compact = QCheckBox("Skip videos already in H.265 or AV1")
+        self.chk_skip_compact.setToolTip(SKIP_COMPACT_TIP)
+        self.chk_surround = QCheckBox("Keep 5.1 surround sound")
+        videos.addWidget(self.chk_skip_compact)
+        videos.addWidget(self.chk_surround)
+
+        # ---- photos
+        self.photo_section, photos = section("Photos")
+        field(photos, "Format")
+        self.photo_format_combo = QComboBox()
+        for label, value, note in PHOTO_FORMATS:
+            self.photo_format_combo.addItem(label, value)
+            self.photo_format_combo.setItemData(self.photo_format_combo.count() - 1, note, tip_role)
+        self.photo_format_combo.currentIndexChanged.connect(self._update_photo_hints)
+        self.photo_format_combo.currentIndexChanged.connect(self._update_output_labels)
+        self.photo_format_hint = QLabel(objectName="hint", wordWrap=True)
+        photos.addWidget(self.photo_format_combo)
+        photos.addWidget(self.photo_format_hint)
+
+        self.photo_quality_box = QWidget()  # off for lossless JPEGs, which have no quality to choose
+        photo_quality = QVBoxLayout(self.photo_quality_box)
+        photo_quality.setContentsMargins(0, 0, 0, 0)
+        photo_quality.setSpacing(5)
+        self.photo_quality_value = QLabel(objectName="valueLabel")
+        field(photo_quality, "Quality", self.photo_quality_value)
+        self.photo_quality_slider = quality_slider(photo_quality, len(PHOTO_QUALITY_LEVELS))
+        self.photo_quality_slider.valueChanged.connect(self._update_photo_hints)
+        self.photo_quality_hint = QLabel(objectName="hint", wordWrap=True)
+        photo_quality.addWidget(self.photo_quality_hint)
+        photos.addWidget(self.photo_quality_box)
+
+        # ---- where the compressed files go
+        _, saving = section("Save to")
+        self.out_same = QRadioButton("Next to each original")
         self.out_same.setToolTip("Each compressed copy goes in the same folder as its original.")
         self.out_custom = QRadioButton("This folder:")
         self.out_custom.setToolTip("All compressed copies go in one folder of your choice.")
         self.out_edit = QLineEdit(placeholderText="Choose a folder…")
-        self.out_edit.setAcceptDrops(False)  # dropped videos go to the queue instead
+        self.out_edit.setAcceptDrops(False)  # dropped files go to the queue instead
         self.out_browse = QPushButton("Browse…")
-        self.out_browse.setToolTip("Choose the folder to save the compressed videos in.")
+        self.out_browse.setToolTip("Choose the folder to save the compressed files in.")
         self.out_browse.clicked.connect(self._choose_output_dir)
         self.out_custom.toggled.connect(self._update_output_labels)
         self.out_replace = QRadioButton("Replace the originals")
@@ -1880,25 +2175,20 @@ class MainWindow(QMainWindow):
         trash_row.addSpacing(26)  # under the radio button's text
         trash_row.addWidget(self.chk_trash, 1)
         self.output_hint = QLabel(objectName="hint", wordWrap=True)
-        layout.addWidget(self.out_same)
-        layout.addWidget(self.out_custom)
-        layout.addLayout(folder_row)
-        layout.addWidget(self.out_replace)
-        layout.addLayout(trash_row)
-        layout.addWidget(self.output_hint)
+        saving.addWidget(self.out_same)
+        saving.addWidget(self.out_custom)
+        saving.addLayout(folder_row)
+        saving.addWidget(self.out_replace)
+        saving.addLayout(trash_row)
+        saving.addWidget(self.output_hint)
 
-        layout.addSpacing(10)
+        saving.addSpacing(8)
         self.chk_overwrite = QCheckBox("Replace outputs that already exist")
         self.chk_overwrite.setToolTip(
-            "Off: a video whose compressed copy already exists is skipped.\n"
+            "Off: a file whose compressed copy already exists is skipped.\n"
             "On: that copy is made again and replaced."
         )
-        self.chk_skip_compact = QCheckBox("Skip videos already in H.265 or AV1")
-        self.chk_skip_compact.setToolTip(SKIP_COMPACT_TIP)
-        self.chk_surround = QCheckBox("Keep 5.1 surround sound")
-        layout.addWidget(self.chk_overwrite)
-        layout.addWidget(self.chk_skip_compact)
-        layout.addWidget(self.chk_surround)
+        saving.addWidget(self.chk_overwrite)
         layout.addStretch()
         return self.settings_card
 
@@ -2076,8 +2366,12 @@ class MainWindow(QMainWindow):
             except (TypeError, ValueError):
                 return default
 
+        # Copies from before photos came along keep compressing only videos until told otherwise.
+        pick(self.kinds_combo, s.value("kinds", "videos" if s.contains("quality") else "both"))
         pick(self.encoder_combo, s.value("encoder", "auto"))
         self.quality_slider.setValue(bounded("quality", DEFAULT_QUALITY, len(QUALITY_LEVELS) - 1))
+        pick(self.photo_format_combo, s.value("photo_format", "jpeg"))
+        self.photo_quality_slider.setValue(bounded("photo_quality", DEFAULT_PHOTO_QUALITY, len(PHOTO_QUALITY_LEVELS) - 1))
         self.speed_combo.setCurrentIndex(bounded("speed", DEFAULT_SPEED, len(SPEED_LEVELS) - 1))
         pick(self.codec_combo, s.value("codec", "hevc"))
         pick(self.format_combo, s.value("container", "mp4"))
@@ -2099,13 +2393,17 @@ class MainWindow(QMainWindow):
         self._update_quality_label()
         self._update_speed_hint()
         self._update_codec_hint()
-        self._update_output_labels()
+        self._update_photo_hints()
+        self._update_kinds()
         self._update_encoder_hint()
 
     def _save_settings(self) -> None:
         s = self.settings
+        s.setValue("kinds", self.kinds_combo.currentData())
         s.setValue("encoder", self.encoder_combo.currentData())
         s.setValue("quality", self.quality_slider.value())
+        s.setValue("photo_format", self.photo_format_combo.currentData())
+        s.setValue("photo_quality", self.photo_quality_slider.value())
         s.setValue("speed", self.speed_combo.currentIndex())
         s.setValue("codec", self.codec_combo.currentData())
         s.setValue("container", self.format_combo.currentData())
@@ -2137,9 +2435,36 @@ class MainWindow(QMainWindow):
             text = "AV1 needs the NVIDIA GPU: set the encoder to Automatic or NVIDIA GPU."
         self.codec_hint.setText(text)
 
+    def _kind_choice(self) -> str:
+        return self.kinds_combo.currentData() or "both"
+
+    def _update_kinds(self) -> None:
+        """Show the kinds of file chosen in the queue, and turn the settings for the others off."""
+        choice = self._kind_choice()
+        kinds = KINDS[choice]
+        self.video_section.setEnabled("video" in kinds)
+        self.photo_section.setEnabled("photo" in kinds)
+        for item in self.model.set_kinds(kinds):
+            if item.info is None:
+                self.pool.submit(self._probe_item, item)
+        self._update_output_labels()
+
+    def _update_photo_hints(self) -> None:
+        photo_format = self.photo_format_combo.currentData() or "jpeg"
+        label, jpeg_q, avif_q, hint = PHOTO_QUALITY_LEVELS[self.photo_quality_slider.value()]
+        self.photo_quality_value.setText(label)
+        self.photo_quality_hint.setText(hint)
+        self.photo_quality_slider.setToolTip(f"JPEG quality {jpeg_q} (adjusted to each photo's own)  ·  AVIF quality {avif_q}")
+        self.photo_quality_box.setEnabled(photo_format != photo_files.LOSSLESS)
+        note = next(note for _, value, note in PHOTO_FORMATS if value == photo_format)
+        if photo_format == photo_files.LOSSLESS and self.jpegtran_checked and not self.jpegtran:
+            note = "This copy of the app has no jpegtran, which lossless JPEGs need."
+        self.photo_format_hint.setText(f"{note} {PNG_NOTE}")
+
     def _update_output_labels(self) -> None:
-        ext = self.format_combo.currentData() or "mp4"
-        self.out_same.setText(f"Next to each original, as name_smaller.{ext}")
+        kinds = KINDS[self._kind_choice()]
+        container = self.format_combo.currentData() or "mp4"
+        photo_format = self.photo_format_combo.currentData() or "jpeg"
         custom = self.out_custom.isChecked()
         replace = self.out_replace.isChecked()
         self.out_edit.setEnabled(custom)
@@ -2147,24 +2472,43 @@ class MainWindow(QMainWindow):
         self.chk_trash.setEnabled(replace)
         self.chk_overwrite.setEnabled(not replace)
         if replace:
-            hint = (
-                f"{KEEP_NAME_HINTS[ext]}; other formats become name.{ext}. "
-                "Each original is only replaced once its compressed version is checked."
-            )
+            names = []
+            if "video" in kinds:
+                names.append(f"{KEEP_NAME_HINTS[container]}; other videos become name.{container}")
+            if "photo" in kinds:
+                names.append(
+                    "JPEGs become name.avif, and PNGs keep their names"
+                    if photo_format == "avif"
+                    else "photos keep their names"
+                )
+            hint = f"{'. '.join(n[0].upper() + n[1:] for n in names)}. Each original is only replaced once its compressed version is checked."
         elif custom:
-            hint = "Videos from an added folder keep their subfolders in here."
+            hint = "Files from an added folder keep their subfolders in here."
         else:
-            hint = "Your original videos are kept as they are."
+            # The names go here rather than in the radio button, whose text can't wrap.
+            endings = [f".{container}"] if "video" in kinds else []
+            if "photo" in kinds:
+                endings += [f".{photo_files.output_extension('jpeg', photo_format)}", ".png"]
+            named = endings[-1] if len(endings) == 1 else f"{', '.join(endings[:-1])} or {endings[-1]}"
+            hint = f"Copies are named name_smaller{named}. Your originals are kept as they are."
         self.output_hint.setText(hint)
-        self.drop_zone.set_replacing(replace)
-        self.chk_surround.setEnabled(ext == "mp4")
-        self.chk_surround.setToolTip(SURROUND_TIPS[ext])
+        self.drop_zone.set_text(self._kind_choice(), replace)
+        self.chk_surround.setEnabled(container == "mp4")
+        self.chk_surround.setToolTip(SURROUND_TIPS[container])
 
     def _watch_settings(self) -> None:
         """Changing a setting can make finished videos worth compressing again: see QueueItem.worth_redoing."""
-        for combo in (self.encoder_combo, self.speed_combo, self.codec_combo, self.format_combo):
+        for combo in (
+            self.kinds_combo,
+            self.encoder_combo,
+            self.speed_combo,
+            self.codec_combo,
+            self.format_combo,
+            self.photo_format_combo,
+        ):
             combo.currentIndexChanged.connect(self._on_settings_changed)
         self.quality_slider.valueChanged.connect(self._on_settings_changed)
+        self.photo_quality_slider.valueChanged.connect(self._on_settings_changed)
         self.out_edit.textChanged.connect(self._on_settings_changed)
         for button in (
             self.out_same,
@@ -2216,23 +2560,45 @@ class MainWindow(QMainWindow):
                 self.codec_combo.setCurrentIndex(0)
         self._update_encoder_hint()
 
+    def _on_jpegtran_checked(self, jpegtran: str | None) -> None:
+        self.jpegtran, self.jpegtran_checked = jpegtran, True
+        if jpegtran is None:
+            index = self.photo_format_combo.findData(photo_files.LOSSLESS)
+            lossless_item = self.photo_format_combo.model().item(index)
+            lossless_item.setEnabled(False)
+            lossless_item.setText("JPEG, lossless (not available here)")
+            lossless_item.setToolTip("Lossless JPEGs need jpegtran, from libjpeg-turbo, which wasn't found.")
+            if self.photo_format_combo.currentData() == photo_files.LOSSLESS:
+                self.photo_format_combo.setCurrentIndex(self.photo_format_combo.findData("jpeg"))
+        self._update_photo_hints()
+
     def _current_job_settings(self) -> JobSettings | None:
         """The settings to start a batch with, once they're checked: None if they can't be used as they are."""
+        kinds = KINDS[self._kind_choice()]
         mode = self.encoder_combo.currentData()
         codec = self.codec_combo.currentData()
-        if mode != "off" and self.nvenc is None:
-            self._on_gpu_checked(detect_nvenc(self.ffmpeg))  # the start-up check has not reported yet
-        nvenc = self.nvenc or NvencSupport()
-        if mode == "nvenc" and not nvenc.hevc:
-            QMessageBox.warning(self, APP_NAME, "No usable NVIDIA GPU was found. Choose Automatic or CPU.")
-            return None
-        if codec == "av1" and (mode == "off" or not nvenc.av1):
-            QMessageBox.warning(
-                self, APP_NAME, "AV1 needs an NVIDIA RTX 40 GPU. Set the encoder to Automatic, or choose H.265."
-            )
-            return None
+        if "video" in kinds:
+            if mode != "off" and self.nvenc is None:
+                self._on_gpu_checked(detect_nvenc(self.ffmpeg))  # the start-up check has not reported yet
+            nvenc = self.nvenc or NvencSupport()
+            if mode == "nvenc" and not nvenc.hevc:
+                QMessageBox.warning(self, APP_NAME, "No usable NVIDIA GPU was found. Choose Automatic or CPU.")
+                return None
+            if codec == "av1" and (mode == "off" or not nvenc.av1):
+                QMessageBox.warning(
+                    self, APP_NAME, "AV1 needs an NVIDIA RTX 40 GPU. Set the encoder to Automatic, or choose H.265."
+                )
+                return None
+        if "photo" in kinds and self.photo_format_combo.currentData() == photo_files.LOSSLESS:
+            if not self.jpegtran_checked:
+                self._on_jpegtran_checked(working_jpegtran())  # the start-up check has not reported yet
+            if self.jpegtran is None:
+                QMessageBox.warning(
+                    self, APP_NAME, "Lossless JPEGs need jpegtran, which this copy of the app doesn't have. Choose JPEG or AVIF."
+                )
+                return None
         if self.out_custom.isChecked() and not self.out_edit.text().strip():
-            QMessageBox.information(self, APP_NAME, "Choose the folder to save the compressed videos in.")
+            QMessageBox.information(self, APP_NAME, "Choose the folder to save the compressed files in.")
             self._choose_output_dir()
             if not self.out_edit.text().strip():
                 return None
@@ -2256,6 +2622,7 @@ class MainWindow(QMainWindow):
             # Measured: the slower p7 preset and two-pass make AV1 no smaller, only slower.
             nvenc_preset, multipass = "p5", False
         use_gpu = mode != "off" and nvenc.hevc
+        _, jpeg_quality, avif_quality, _ = PHOTO_QUALITY_LEVELS[self.photo_quality_slider.value()]
         return JobSettings(
             encoder=compress_mp4.NVENC_ENCODERS[codec] if use_gpu else "libx265",
             crf=crf + crf_change,
@@ -2271,19 +2638,23 @@ class MainWindow(QMainWindow):
             replace=replace,
             trash=self.chk_trash.isChecked(),
             skip_codecs=frozenset(COMPACT_CODECS) if self.chk_skip_compact.isChecked() else frozenset(),
+            kinds=KINDS[self._kind_choice()],
+            photo_format=self.photo_format_combo.currentData() or "jpeg",
+            jpeg_quality=jpeg_quality,
+            avif_quality=avif_quality,
         )
 
     # ------------------------------------------------------------ adding and removing
 
     def add_paths(self, paths: list[Path]) -> None:
-        """Queue videos, and every video in folders. Folders are searched in the background."""
+        """Queue videos and photos, and every one in folders. Folders are searched in the background."""
         if not self.scans_pending:
-            self.scan_found = self.scan_added = 0
+            self.scan_found, self.scan_new = 0, Counter()
         files: list[tuple[Path, Path, int]] = []
         for path in paths:
             if path.is_dir():
                 self._search(path)
-            elif path.is_file() and video_files.is_video_name(path.name, compress_mp4.SUPPORTED_EXTENSIONS):
+            elif path.is_file() and video_files.is_video_name(path.name, ALL_EXTENSIONS):
                 try:
                     files.append((path, path.parent, path.stat().st_size))
                 except OSError:
@@ -2297,7 +2668,7 @@ class MainWindow(QMainWindow):
             self._refresh()
 
     def _search(self, folder: Path) -> None:
-        """Look for the videos in a folder, in the background: see _on_found_in_folder."""
+        """Look for the videos and photos in a folder, in the background: see _on_found_in_folder."""
         self.added_folders.setdefault(path_key(folder), folder)
         self.scans_pending.append(folder)
         self.scanner.submit(self._scan, folder)
@@ -2312,15 +2683,16 @@ class MainWindow(QMainWindow):
     def _rescan(self) -> None:
         """Look in the queue's folders again, as if the queue were cleared and they were added anew.
 
-        Each video keeps its row: one still there goes back to waiting, and one no longer there
-        leaves once the search ends. New videos join at the end. Videos that took their original's
-        place stay done, and the app's own compressed videos are never queued: see _on_found_in_folder.
+        Each file keeps its row: one still there goes back to waiting, and one no longer there
+        leaves once the search ends. New files join at the end. Files that took their original's
+        place stay done, and the app's own compressed files are never queued: see _on_found_in_folder.
+        Files of a kind not shown are searched for again too, so they're up to date when shown.
         """
         if self.running or self.scans_pending:
             return
         rows: dict[str, QueueItem] = {}  # the ones the search must find again
         gone: list[QueueItem] = []
-        for item in self.model.items:
+        for item in self.model.all_items:
             if item.replaced:
                 continue
             if path_key(item.base_dir) in self.added_folders:
@@ -2332,13 +2704,13 @@ class MainWindow(QMainWindow):
                     gone.append(item)
                     continue
             item.reset()
-        wanted = {path_key(item.base_dir) for item in self.model.items}
+        wanted = {path_key(item.base_dir) for item in self.model.all_items}
         folders = [folder for key, folder in self.added_folders.items() if key in wanted]
         self._remove_items(gone)
         self.model.refresh_all()
         self.overall.setValue(0)  # the last batch's progress no longer applies
-        self.rescan = Rescan(rows, gone=len(gone))
-        self.scan_found = self.scan_added = 0
+        self.rescan = Rescan(rows, gone=gone)
+        self.scan_found, self.scan_new = 0, Counter()
         for folder in folders:
             self._search(folder)
         if folders:
@@ -2350,8 +2722,8 @@ class MainWindow(QMainWindow):
         rescan, self.rescan = self.rescan, None
         if rescan is None:
             return
-        queued = {id(item) for item in self.model.items}
-        missing = [  # but a video that ran in the meantime keeps its row, to show what happened
+        queued = {id(item) for item in self.model.all_items}
+        missing = [  # but a file that ran in the meantime keeps its row, to show what happened
             item
             for key, item in rescan.rows.items()
             if key not in rescan.seen and id(item) in queued and item.status in READY
@@ -2359,14 +2731,14 @@ class MainWindow(QMainWindow):
         self._remove_items(missing)
         if self.batch_started > rescan.started:  # Start was pressed during the search: say how that goes
             return
-        gone = rescan.gone + len(missing)
-        found = f"Found {plural(self.scan_added, 'new video')}." if self.scan_added else "No new videos."
+        kinds = self.model.kinds
+        new = self.scan_new
+        shown_new = count_words(new["video"] * ("video" in kinds), new["photo"] * ("photo" in kinds), "new")
+        found = f"Found {shown_new}." if self._added_shown() else f"No new {NOUNS_OR[self._kind_choice()]}."
+        gone = [item for item in rescan.gone + missing if item.kind in kinds]
         if gone:
-            found += (
-                " 1 video is no longer there, so it left the queue."
-                if gone == 1
-                else f" {gone:,} videos are no longer there, so they left the queue."
-            )
+            they = "it" if len(gone) == 1 else "they"
+            found += f" {describe(gone)} {is_or_are(len(gone))} no longer there, so {they} left the queue."
         settings = self._settings_now()
         title, detail = self._idle_status(self._ready_items(settings), settings)
         self.status_title.setText(title)
@@ -2374,8 +2746,8 @@ class MainWindow(QMainWindow):
         self.showing_summary = True  # keep the message until something changes
 
     def _on_found_in_folder(self, entries: list[tuple[Path, Path, int]]) -> None:
-        """Videos a folder search found. The app's own compressed videos are left out, and during a rescan,
-        videos already queued are ticked off instead of added again."""
+        """Files a folder search found. The app's own compressed files are left out, and during a rescan,
+        files already queued are ticked off instead of added again."""
         rescan, new = self.rescan, []
         for entry in entries:
             key = path_key(entry[0])
@@ -2388,20 +2760,28 @@ class MainWindow(QMainWindow):
         self._on_found(new)
 
     def _note_size(self, item: QueueItem, size: int) -> None:
-        """A queued video's size, as found again: if it changed, so did the video, so probe it again."""
+        """A queued file's size, as found again: if it changed, so did the file, so probe it again."""
         if size != item.size and item is not self.current:
             item.size, item.info = size, None
-            self.pool.submit(self._probe_item, item)
+            if item.kind in self.model.kinds:
+                self.pool.submit(self._probe_item, item)
             self.model.refresh(item)
+
+    def _added_shown(self) -> int:
+        """How many files the searches since the last add or rescan queued, of the kinds shown."""
+        return sum(self.scan_new[kind] for kind in self.model.kinds)
 
     def _on_found(self, entries: list[tuple[Path, Path, int]]) -> None:
         added = self.model.add(entries)
         self.scan_found += len(entries)
-        self.scan_added += len(added)
-        for item in added:
+        self.scan_new.update(item.kind for item in added)
+        shown = [item for item in added if item.kind in self.model.kinds]  # the others are probed once shown
+        for item in shown:
             self.pool.submit(self._probe_item, item)
-        if self.running:
-            self.batch.extend(added)
+        if self.running and self.job_settings is not None:
+            joining = [item for item in shown if item.kind in self.job_settings.kinds]
+            self.batch.extend(joining)
+            self.batch_sizes.total += sum(item.size for item in joining)
             self._update_running_status()
         self._refresh()
 
@@ -2416,41 +2796,67 @@ class MainWindow(QMainWindow):
             self._finish_rescan()
             return
         self._refresh()
-        if self.running or self.scan_added:
+        if self.running or self._added_shown():
             return
-        if self.scan_found:
-            self.status_title.setText("Those videos are already in the queue.")
+        choice = self._kind_choice()
+        hidden = self.scan_new["video"] + self.scan_new["photo"]
+        if hidden:  # only kinds of file that aren't shown
+            self.status_title.setText(
+                f"Found {count_words(self.scan_new['video'], self.scan_new['photo'])}, "
+                f"but only {NOUNS[choice]} are compressed now."
+            )
+            self.status_detail.setText("Choose “Videos and photos” under Compress, in the settings, to add them to the queue.")
+        elif self.scan_found:
+            self.status_title.setText("Those files are already in the queue.")
             self.status_detail.setText("")
         else:
-            self.status_title.setText("No supported videos found in what you added.")
-            self.status_detail.setText("Supported: " + ", ".join(sorted(e[1:] for e in compress_mp4.SUPPORTED_EXTENSIONS)))
+            extensions = set()
+            if "video" in KINDS[choice]:
+                extensions |= compress_mp4.SUPPORTED_EXTENSIONS
+            if "photo" in KINDS[choice]:
+                extensions |= photo_files.PHOTO_EXTENSIONS
+            self.status_title.setText(f"No {NOUNS_OR[choice]} found in what you added.")
+            self.status_detail.setText("Supported: " + ", ".join(sorted(e[1:] for e in extensions)))
         self.showing_summary = True  # keep the message until something changes
 
     def _probe_item(self, item: QueueItem) -> None:
         if not self.closing.is_set():
-            self.bridge.probed.emit(item, probe(self.ffmpeg, item.path))
+            info = probe(self.ffmpeg, item.path) if item.kind == "video" else photo_files.probe_photo(item.path)
+            self.bridge.probed.emit(item, info)
 
     def _on_probed(self, item: QueueItem, info: MediaInfo) -> None:
         item.info = info
         self.model.refresh(item)
 
     def _choose_files(self) -> None:
-        patterns = " ".join(f"*{ext}" for ext in sorted(compress_mp4.SUPPORTED_EXTENSIONS))
+        def patterns(extensions: set[str]) -> str:
+            return " ".join(f"*{ext}" for ext in sorted(extensions))
+
+        filters = {
+            "video": f"Videos ({patterns(compress_mp4.SUPPORTED_EXTENSIONS)})",
+            "photo": f"Photos ({patterns(photo_files.PHOTO_EXTENSIONS)})",
+        }
+        choice = self._kind_choice()
+        wanted = [filters[kind] for kind in ("video", "photo") if kind in KINDS[choice]]
+        if len(wanted) > 1:
+            wanted.insert(0, f"Videos and photos ({patterns(ALL_EXTENSIONS)})")
         files, _ = QFileDialog.getOpenFileNames(
-            self, "Add videos", self.settings.value("last_dir", ""), f"Videos ({patterns});;All files (*)"
+            self, f"Add {NOUNS[choice]}", self.settings.value("last_dir", ""), ";;".join([*wanted, "All files (*)"])
         )
         if files:
             self.settings.setValue("last_dir", str(Path(files[0]).parent))
             self.add_paths([Path(f) for f in files])
 
     def _choose_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Add every video in a folder", self.settings.value("last_dir", ""))
+        folder = QFileDialog.getExistingDirectory(
+            self, f"Add every one of the {NOUNS[self._kind_choice()]} in a folder", self.settings.value("last_dir", "")
+        )
         if folder:
             self.settings.setValue("last_dir", folder)
             self.add_paths([Path(folder)])
 
     def _choose_output_dir(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Save compressed videos in", self.out_edit.text())
+        folder = QFileDialog.getExistingDirectory(self, "Save compressed files in", self.out_edit.text())
         if folder:
             self.out_edit.setText(str(Path(folder)))
             self.out_custom.setChecked(True)
@@ -2461,8 +2867,15 @@ class MainWindow(QMainWindow):
 
     def _remove_items(self, items: list[QueueItem]) -> None:
         doomed = [item for item in items if item is not self.current]
+        if not doomed:
+            self._refresh()
+            return
+        doomed_ids = {id(item) for item in doomed}
         self.model.remove(doomed)
-        self.batch = [item for item in self.batch if item not in doomed]
+        self.batch = [item for item in self.batch if id(item) not in doomed_ids]
+        self.batch_cursor = 0
+        if self.running:
+            self.batch_sizes = BatchSizes.of(self.batch)
         self.showing_summary = False
         self._refresh()
 
@@ -2474,8 +2887,11 @@ class MainWindow(QMainWindow):
 
     def _requeue(self, item: QueueItem) -> None:
         item.reset()
-        if self.running and item not in self.batch:
-            self.batch.append(item)
+        if self.running:
+            if item not in self.batch:
+                self.batch.append(item)
+            self.batch_cursor = 0
+            self.batch_sizes = BatchSizes.of(self.batch)
         self.model.refresh(item)
         self._refresh()
 
@@ -2511,13 +2927,14 @@ class MainWindow(QMainWindow):
             self.table.selectRow(index.row())
         item = self.model.items[index.row()]
         menu = QMenu(self)
+        verb = "Play" if item.kind == "video" else "Open"
         if item.status is Status.DONE and item.output and item.output.exists():
             output = item.output
-            menu.addAction("Play compressed video", lambda: open_file(output))
-            menu.addAction("Show compressed video in folder", lambda: show_in_explorer(output))
+            menu.addAction(f"{verb} compressed {item.noun}", lambda: open_file(output))
+            menu.addAction(f"Show compressed {item.noun} in folder", lambda: show_in_explorer(output))
             menu.addSeparator()
         if not item.replaced:
-            menu.addAction("Play original", lambda: open_file(item.path))
+            menu.addAction(f"{verb} original", lambda: open_file(item.path))
             menu.addAction("Show original in folder", lambda: show_in_explorer(item.path))
         if item.status in (Status.FAILED, Status.SKIPPED, Status.KEPT):
             menu.addSeparator()
@@ -2560,8 +2977,12 @@ class MainWindow(QMainWindow):
             self._start_batch()
 
     def _ready_items(self, settings: JobSettings) -> list[QueueItem]:
-        """What Start compresses: the waiting videos, and the finished ones these settings would change."""
-        return [item for item in self.model.items if item.status in READY or item.worth_redoing(settings)]
+        """What Start compresses: the waiting files of the kinds chosen, and the finished ones these settings would change."""
+        return [
+            item
+            for item in self.model.items
+            if item.kind in settings.kinds and (item.status in READY or item.worth_redoing(settings))
+        ]
 
     def _start_batch(self) -> None:
         if not self._ready_items(self._settings_now()):
@@ -2572,13 +2993,15 @@ class MainWindow(QMainWindow):
         ready = self._ready_items(settings)
         if not ready:
             return
-        if settings.replace and not self._confirm_replacing(len(ready), settings.trash):
+        if settings.replace and not self._confirm_replacing(ready, settings.trash):
             return
         for item in ready:
             item.reset()
         self.model.refresh_all()
         self.job_settings = settings
         self.batch = ready
+        self.batch_cursor = 0
+        self.batch_sizes = BatchSizes.of(ready)
         self.claimed_outputs = set()
         self.batch_started = time.monotonic()
         self.running = True
@@ -2589,24 +3012,36 @@ class MainWindow(QMainWindow):
         self._refresh()
         self._start_next()
 
-    def _confirm_replacing(self, count: int, trash: bool) -> bool:
+    def _confirm_replacing(self, items: list[QueueItem], trash: bool) -> bool:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(APP_NAME)
-        box.setText(f"Replace {plural(count, 'original video')} with compressed versions?")
+        box.setText(f"Replace {describe(items, 'original')} with compressed versions?")
         where = (
             f"The originals go to the {TRASH_NAME}, so you can get them back until you empty it."
             if trash
             else f"The originals are deleted for good: you can't get them back. To keep them in the "
             f"{TRASH_NAME} instead, tick “Move the originals to the {TRASH_NAME}”."
         )
-        quality = QUALITY_LEVELS[self.quality_slider.value()][0]
-        codec = self.codec_combo.currentText().split(" (")[0]
+        how = []
+        kinds = Counter(item.kind for item in items)
+        if kinds["video"]:
+            quality = QUALITY_LEVELS[self.quality_slider.value()][0]
+            codec = self.codec_combo.currentText().split(" (")[0]
+            how.append(f"Videos are compressed at “{quality}” quality, as {codec} {self.format_combo.currentText()}.")
+        if kinds["photo"]:
+            photo_format = self.photo_format_combo.currentData()
+            quality = PHOTO_QUALITY_LEVELS[self.photo_quality_slider.value()][0]
+            if photo_format == photo_files.LOSSLESS:
+                how.append("Photos are made smaller without changing a pixel.")
+            elif photo_format == "avif":
+                how.append(f"JPEG photos become AVIF at “{quality}” quality, so photo.jpg becomes photo.avif.")
+            else:
+                how.append(f"JPEG photos are compressed at “{quality}” quality.")
         box.setInformativeText(
-            f"They'll be compressed at “{quality}” quality, as {codec} {self.format_combo.currentText()}. "
-            "Each compressed version is checked before it takes its original's place, and keeps its "
+            f"{' '.join(how)} Each compressed version is checked before it takes its original's place, and keeps its "
             f"name and dates. Originals that wouldn't get at least {video_files.MIN_SAVING:.0%} smaller "
-            f"stay as they are.\n\n{where}"
+            f"({video_files.LOSSLESS_MIN_SAVING:.0%} when nothing is lost) stay as they are.\n\n{where}"
         )
         replace = box.addButton("Replace originals", QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
@@ -2614,7 +3049,7 @@ class MainWindow(QMainWindow):
         return box.clickedButton() is replace
 
     def _output_path_for(self, item: QueueItem, settings: JobSettings) -> Path:
-        ext = f".{settings.container}"
+        ext = f".{settings.extension(item.media)}"
         if settings.output_dir is None:
             out = item.path.with_name(f"{item.path.stem}_smaller{ext}")
         else:
@@ -2625,7 +3060,7 @@ class MainWindow(QMainWindow):
             out = settings.output_dir / subfolder / f"{item.path.stem}{ext}"
             if path_key(out) == path_key(item.path):
                 out = out.with_name(f"{item.path.stem}_smaller{ext}")
-        # Two queued videos (say clip.mov and clip.avi) must never write to the same file.
+        # Two queued files (say clip.mov and clip.avi, or photo.jpg and photo.jpeg) must never write to the same file.
         candidate, n = out, 2
         while path_key(candidate) in self.claimed_outputs:
             candidate = out.with_name(f"{out.stem} ({n}){ext}")
@@ -2639,7 +3074,7 @@ class MainWindow(QMainWindow):
             if self.stop_requested:
                 self._finish_batch()
                 return
-            item = next((i for i in self.batch if i.status is Status.WAITING), None)
+            item = self._next_waiting()
             if item is None:
                 self._finish_batch()
                 return
@@ -2648,10 +3083,14 @@ class MainWindow(QMainWindow):
             self.model.refresh(item)
             if placement is not None:
                 break
+            self.batch_sizes.add_finished(item)  # skipped or failed as it was placed
 
         if placement.output is not None:
             self.claimed_outputs.add(path_key(placement.output))
         item.writing = placement.partial
+        if item.kind == "photo":
+            self._start_photo(item, placement, settings)
+            return
         encoder = "libx265" if item.cpu_only else settings.encoder
         cmd = compress_mp4.build_ffmpeg_cmd(
             ffmpeg_bin=self.ffmpeg,
@@ -2690,18 +3129,40 @@ class MainWindow(QMainWindow):
         self.model.refresh(item)
         self._update_running_status()
 
+    def _start_photo(self, item: QueueItem, placement: Placement, settings: JobSettings) -> None:
+        item.status, item.progress, item.speed, item.error, item.detail = Status.ENCODING, None, None, "", ""
+        item.encoder = "png" if item.media == "png" else settings.photo_format
+        self.current = item
+        job = PhotoJob(item.path, placement.partial, settings.photo_settings(), self.jpegtran)
+        self.thread = PhotoThread(job, item.path, item.info, placement, settings.min_saving(item.media))
+        self.thread.progressed.connect(self._on_progress)
+        self.thread.finished.connect(self._on_job_finished)
+        self.thread.start()
+        self.model.refresh(item)
+        self._update_running_status()
+
+    def _next_waiting(self) -> QueueItem | None:
+        """The next file in the batch to compress. Files only stop waiting in the batch's order,
+        so the search goes on from where the last one ended; _requeue starts it over."""
+        while self.batch_cursor < len(self.batch):
+            item = self.batch[self.batch_cursor]
+            if item.status is Status.WAITING:
+                return item
+            self.batch_cursor += 1
+        return None
+
     def _place(self, item: QueueItem, settings: JobSettings) -> Placement | None:
-        """Where the item's compressed video goes, or None after marking it skipped or failed."""
+        """Where the item's compressed version goes, or None after marking it skipped or failed."""
         if not item.path.is_file():
             item.status, item.detail = Status.FAILED, "The original isn't there anymore"
             item.error = f"{item.path} was moved, renamed or deleted after it was added."
             return None
-        ext = settings.container
+        ext = settings.extension(item.media)
         if settings.replace:
             final = video_files.replacement_path(item.path, ext)
             if not video_files.same_file_name(final, item.path) and final.exists():
                 item.status, item.skip, item.detail = Status.SKIPPED, Skip.EXISTS, f"{final.name} already exists"
-                item.note = f"There's already a different file named {final.name} here, so this video was left alone."
+                item.note = f"There's already a different file named {final.name} here, so this {item.noun} was left alone."
                 return None
             return Placement(partial=video_files.partial_path(final, ext), final=final, trash=settings.trash)
 
@@ -2738,13 +3199,10 @@ class MainWindow(QMainWindow):
             item.info = thread.info
 
         # Once there is an outcome, video_files has dealt with the files: never touch them here.
-        if thread.skipped_codec:
-            item.status, item.skip = Status.SKIPPED, Skip.COMPACT
-            item.detail = f"Already {COMPACT_CODECS[thread.skipped_codec]}"
-            item.note = (
-                f"This video is already compressed with {COMPACT_CODECS[thread.skipped_codec]}. Untick "
-                "“Skip videos already in H.265 or AV1” to compress it anyway."
-            )
+        if thread.skip is not None:
+            item.status, item.skip = Status.SKIPPED, thread.skip.skip
+            item.detail, item.note = thread.skip.detail, thread.skip.note
+            remove_quietly(item.writing)  # never started, but an earlier run may have left one
             if item.output:
                 self.claimed_outputs.discard(path_key(item.output))
             item.output = None
@@ -2767,6 +3225,8 @@ class MainWindow(QMainWindow):
             remove_quietly(item.writing)
         item.writing = None
         item.progress = item.speed = None
+        if item.status in FINISHED:
+            self.batch_sizes.add_finished(item)
         self.model.refresh(item)
         self._start_next()
 
@@ -2798,10 +3258,9 @@ class MainWindow(QMainWindow):
         self.btn_start.setEnabled(False)
 
     def _update_running_status(self) -> None:
-        batch = self.batch
-        total = sum(i.size for i in batch) or 1
-        finished = sum(i.size for i in batch if i.status in FINISHED)
-        skipped = sum(i.size for i in batch if i.status is Status.SKIPPED)
+        sizes = self.batch_sizes
+        total = sizes.total or 1
+        finished, skipped = sizes.finished, sizes.skipped
         current = self.current
         partial = current.size * (current.progress or 0.0) if current else 0.0
         fraction = min(1.0, (finished + partial) / total)
@@ -2810,9 +3269,12 @@ class MainWindow(QMainWindow):
         if current is None or self.job_settings is None:
             return
 
-        position = sum(1 for i in batch if i.status is not Status.WAITING)
-        self.status_title.setText(f"Compressing {position:,} of {len(batch):,}:  {current.path.name}")
-        parts = [ENCODER_LABELS[current.encoder]] if current.encoder in ENCODER_LABELS else []
+        position = min(sizes.count + 1, len(self.batch))
+        self.status_title.setText(f"Compressing {position:,} of {len(self.batch):,}:  {current.path.name}")
+        if current.kind == "photo":
+            parts = [f"Photo · {PHOTO_ENCODER_LABELS.get(current.encoder, current.encoder)}"]
+        else:
+            parts = [ENCODER_LABELS[current.encoder]] if current.encoder in ENCODER_LABELS else []
         if current.speed:
             parts.append(f"{current.speed:.1f}× real time")
         elapsed = time.monotonic() - self.batch_started
@@ -2834,6 +3296,9 @@ class MainWindow(QMainWindow):
         kept = [i for i in self.batch if i.status is Status.KEPT]
         exists = [i for i in self.batch if i.status is Status.SKIPPED and i.skip is Skip.EXISTS]
         compact = [i for i in self.batch if i.status is Status.SKIPPED and i.skip is Skip.COMPACT]
+        extras = [i for i in self.batch if i.status is Status.SKIPPED and i.skip is Skip.EXTRAS]
+        unsuitable = [i for i in self.batch if i.status is Status.SKIPPED and i.skip is Skip.UNSUITABLE]
+        left_alone = compact + extras + unsuitable  # skipped for what they are
         before = sum(i.size for i in done)
         after = sum(i.output_size or 0 for i in done)
         elapsed = time.monotonic() - self.batch_started
@@ -2843,7 +3308,7 @@ class MainWindow(QMainWindow):
             title = "Stopped."
             details.append("The unfinished file was deleted. Press Start to continue with the rest.")
         elif done:
-            title = f"Done: {plural(len(done), 'video')} {'replaced by smaller versions' if replacing else 'compressed'}"
+            title = f"Done: {describe(done)} {'replaced by smaller versions' if replacing else 'compressed'}"
             if before > after:
                 title += f", {human_size(before - after)} saved ({(before - after) / before * 100:.0f}% smaller)"
             details.append(f"Took {human_elapsed(elapsed)}")
@@ -2851,24 +3316,31 @@ class MainWindow(QMainWindow):
                 details.append(f"Empty the {TRASH_NAME} to free the space")
         elif failed:
             title = "Compression failed."
-        elif kept and not (exists or compact):
+        elif kept and not (exists or left_alone):
             title = "Nothing replaced: compressing wouldn't have saved enough space."
-        elif compact and not (exists or kept):
+        elif compact and not (exists or kept or extras or unsuitable):
             title = "Nothing to do: every video is already in H.265 or AV1."
             details.append("Untick “Skip videos already in H.265 or AV1” to compress them anyway.")
-        elif exists and not (compact or kept):
+        elif extras and not (exists or kept or compact or unsuitable):
+            title = "Nothing to do: every photo holds more than the picture, which compressing would lose."
+        elif exists and not (left_alone or kept):
             title = "Nothing to do: every output already exists."
             if not replacing:
                 details.append("Tick “Replace outputs that already exist” to redo them.")
         else:
             title = "Nothing to do."
+        others = bool(done or failed or kept or exists)
         if failed and not stopped:
             details.append(f"{len(failed):,} failed (hover over it to see why)")
-        if kept and (done or failed or exists or compact):
-            details.append(f"{len(kept):,} kept, as compressing saved less than {video_files.MIN_SAVING:.0%}")
-        if compact and (done or failed or exists or kept):
+        if kept and (done or failed or exists or left_alone):
+            details.append(f"{len(kept):,} kept, as compressing saved too little")
+        if compact and (others or extras or unsuitable):
             details.append(f"{len(compact):,} skipped, as already in H.265 or AV1")
-        if exists and (done or failed or compact or kept):
+        if extras and (others or compact or unsuitable):
+            details.append(f"{len(extras):,} skipped, as they hold more than a photo")
+        if unsuitable:
+            details.append(f"{len(unsuitable):,} skipped, as the photo format can't hold them")
+        if exists and (done or failed or left_alone or kept):
             details.append(f"{len(exists):,} skipped, as the output already exists")
 
         self.status_title.setText(title)
@@ -2886,7 +3358,7 @@ class MainWindow(QMainWindow):
         settings = self._settings_now()
         ready = [] if self.running else self._ready_items(settings)
         count = len(items)
-        self.queue_count.setText(plural(count, "video") if count else "")
+        self.queue_count.setText(describe(items) if count else "")
         self.stack.setCurrentWidget(self.table if count else self.drop_zone)
         for button in self.queue_buttons:  # the empty queue shows its own Add buttons
             button.setVisible(bool(count))
@@ -2904,11 +3376,15 @@ class MainWindow(QMainWindow):
             self.btn_start.setText("Start")
             self.btn_start.setEnabled(bool(ready))
             if any(item.status in FINISHED for item in ready):
-                tip = "Compress every waiting video, and the finished ones the settings you changed affect (Ctrl+Enter)."
+                tip = "Compress every waiting file, and the finished ones the settings you changed affect (Ctrl+Enter)."
             elif ready:
-                tip = "Compress every waiting video (Ctrl+Enter)."
+                tip = "Compress every waiting file (Ctrl+Enter)."
             else:
-                tip = "Everything in the queue is finished." if count else "Add videos to the queue first."
+                tip = (
+                    "Everything in the queue is finished."
+                    if count
+                    else f"Add {NOUNS_OR[self._kind_choice()]} to the queue first."
+                )
             self.btn_start.setToolTip(tip)
 
         selected = self._selected_items() if count else []
@@ -2922,9 +3398,15 @@ class MainWindow(QMainWindow):
 
         if not self.running and not self.showing_summary:
             if self.scans_pending:
-                self.status_title.setText(f"Looking for videos in {self.scans_pending[0].name or self.scans_pending[0]}…")
-                found = f"{plural(self.scan_added, 'new video' if self.rescan else 'video')} found so far"
-                self.status_detail.setText(f"{found}. You can press Start already: the rest join the queue as they're found.")
+                folder = self.scans_pending[0].name or self.scans_pending[0]
+                self.status_title.setText(f"Looking for {NOUNS[self._kind_choice()]} in {folder}…")
+                kinds = self.model.kinds
+                shown = count_words(
+                    self.scan_new["video"] * ("video" in kinds),
+                    self.scan_new["photo"] * ("photo" in kinds),
+                    "new" if self.rescan else "",
+                )
+                self.status_detail.setText(f"{shown} found so far. You can press Start already: the rest join the queue as they're found.")
             else:
                 title, detail = self._idle_status(ready, settings)
                 self.status_title.setText(title)
@@ -2933,44 +3415,52 @@ class MainWindow(QMainWindow):
     def _idle_status(self, ready: list[QueueItem], settings: JobSettings) -> tuple[str, str]:
         """The status bar's title and detail while nothing runs: what Start would do."""
         items = self.model.items
+        choice = self._kind_choice()
         if not items:
-            return "Add some videos to get started.", "Drag them onto this window, or use Add files."
-        if ready:
-            again = sum(1 for item in ready if item.status in FINISHED)
-            total = human_size(sum(item.size for item in ready))
-            if again == len(ready):
+            hidden = len(self.model.all_items)
+            if hidden:
                 return (
-                    f"{plural(again, 'finished video')} to compress again, {total} in total.",
+                    f"Only {NOUNS[choice]} are compressed now, and the queue has none.",
+                    f"Choose “Videos and photos” under Compress to see the {plural(hidden, 'file')} it has.",
+                )
+            return f"Add some {NOUNS_OR[choice]} to get started.", "Drag them onto this window, or use Add files."
+        if ready:
+            again = [item for item in ready if item.status in FINISHED]
+            total = human_size(sum(item.size for item in ready))
+            if len(again) == len(ready):
+                return (
+                    f"{describe(again, 'finished')} to compress again, {total} in total.",
                     "The settings you changed affect them. Press Start when you're ready.",
                 )
-            title = f"{plural(len(ready), 'video')} ready, {total} in total."
+            title = f"{describe(ready)} ready, {total} in total."
             if again:
                 return title, (
-                    f"{again:,} of them finished before, and the settings you changed affect them. "
+                    f"{len(again):,} of them finished before, and the settings you changed affect them. "
                     "Press Start when you're ready."
                 )
             return title, "Press Start when you're ready."
         title = "Everything in the queue is finished."
         if not settings.replace:  # are copies only held back by being there already?
             overwriting = replace(settings, overwrite=True)
-            blocked = sum(1 for item in items if item.worth_redoing(overwriting))
+            blocked = [item for item in items if item.worth_redoing(overwriting)]
             if blocked:
                 return title, (
-                    f"Tick “Replace outputs that already exist” to compress {plural(blocked, 'video')} "
+                    f"Tick “Replace outputs that already exist” to compress {describe(blocked)} "
                     "again with these settings."
                 )
-        return title, "Add more videos, or right-click a file to play or show it."
+        return title, f"Add more {NOUNS_OR[choice]}, or right-click a file to open or show it."
 
     def closeEvent(self, event) -> None:
         if self.running:
             staged = self._ready_update() if self.restart_command else None
+            noun = self.current.noun if self.current else "file"
             answer = QMessageBox.question(
                 self,
                 APP_NAME,
-                f"A video is still being compressed.\n\nStop it, and restart with version {staged.version}? "
+                f"A {noun} is still being compressed.\n\nStop it, and restart with version {staged.version}? "
                 "The unfinished file will be deleted."
                 if staged
-                else "A video is still being compressed.\n\nStop and quit? The unfinished file will be deleted.",
+                else f"A {noun} is still being compressed.\n\nStop and quit? The unfinished file will be deleted.",
             )
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
@@ -3037,24 +3527,45 @@ def main() -> int:
     return app.exec()
 
 
+def photo_codecs_work() -> bool:
+    """Whether Pillow can write JPEG, AVIF and PNG here: a packaged build must carry all three."""
+    import io
+
+    from PIL import Image
+
+    try:
+        for fmt in ("JPEG", "AVIF", "PNG"):
+            Image.new("RGB", (16, 16), "gray").save(io.BytesIO(), fmt)
+    except (OSError, KeyError, ValueError):
+        return False
+    return True
+
+
 def self_test(ffmpeg: str) -> int:
-    """Build the main window and the About window, check that HTTPS works for update checks and that
-    update signatures can be checked, and run the bundled FFmpeg, then quit: proves a packaged build works."""
+    """Build the main window and the About window, check that HTTPS works for update checks, that
+    update signatures can be checked and photos written, and run the bundled FFmpeg and jpegtran,
+    then quit: proves a packaged build works."""
     window = MainWindow(ffmpeg, [])
     AboutDialog(window.updates, window)
     QApplication.processEvents()
     window.pool.shutdown(wait=True)
     tls = QSslSocket.activeBackend() if QSslSocket.supportsSsl() else None
     signatures = update_signing.available()  # a packaged build needs it to update itself
+    photos = photo_codecs_work()
+    jpegtran = working_jpegtran()
     packaged = getattr(sys, "frozen", False)
     result = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True, creationflags=NO_WINDOW)
     first_line = (result.stdout.splitlines() or ["no output"])[0]
     print(
         f"{APP_NAME} {APP_VERSION}: window OK; HTTPS: {tls or 'missing'}; "
-        f"update signatures: {'OK' if signatures else 'missing'}; FFmpeg at {ffmpeg}: {first_line}",
+        f"update signatures: {'OK' if signatures else 'missing'}; photos: {'OK' if photos else 'missing'}; "
+        f"jpegtran: {jpegtran or 'missing'}; FFmpeg at {ffmpeg}: {first_line}",
         flush=True,
     )
-    return result.returncode or (0 if tls and (signatures or not packaged) else 1)
+    if result.returncode:
+        return result.returncode
+    complete = tls and photos and (not packaged or (signatures and jpegtran))
+    return 0 if complete else 1
 
 
 if __name__ == "__main__":

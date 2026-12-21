@@ -1,11 +1,11 @@
-"""Find the videos in a folder tree, and put compressed videos in place safely.
+"""Find the videos and photos in a folder tree, and put compressed files in place safely.
 
-A compressed video is written to a ".compressing" file next to where it belongs, and only takes its
-real name once it is complete, so a crash or power cut never leaves a half-written video behind
+A compressed file is written to a ".compressing" file next to where it belongs, and only takes its
+real name once it is complete, so a crash or power cut never leaves a half-written file behind
 under a real name.
 
-When replacing originals, the compressed video is checked first, and there is always at least one
-complete copy of every video: the compressed file is only thrown away while the original is still
+When replacing originals, the compressed file is checked first, and there is always at least one
+complete copy of every file: the compressed file is only thrown away while the original is still
 there, and the original is only removed once the compressed file can take its place.
 
 Nothing here depends on Qt, so it can be reused or tested on its own.
@@ -26,16 +26,25 @@ from encode_job import MediaInfo
 
 PARTIAL_TAG = ".compressing"  # clip.compressing.mp4 is clip.mp4 while it is being written
 
-# Folders that never hold videos to compress: the Recycle Bin, Windows' restore points, and the
-# thumbnails a Synology NAS keeps next to every video. Hidden folders are left out as well.
+# Folders that never hold videos or photos to compress: the Recycle Bin, Windows' restore points, and
+# the thumbnails a Synology NAS keeps next to every video and photo. Hidden folders are left out as well.
 SKIPPED_FOLDERS = {"$recycle.bin", "system volume information", "@eadir"}
 
-# Original extensions that stay as they are when the original is replaced in this container.
+# Original extensions that stay as they are when the original is replaced in this format.
 # An MOV or M4V file is an MP4 file in all but name.
-SAME_FORMAT = {"mp4": {".mp4", ".m4v", ".mov"}, "mkv": {".mkv"}}
+SAME_FORMAT = {
+    "mp4": {".mp4", ".m4v", ".mov"},
+    "mkv": {".mkv"},
+    "jpg": {".jpg", ".jpeg", ".jpe"},
+    "png": {".png"},
+    "avif": {".avif"},
+}
 
 # Replacing an original costs a little quality, so it must save at least this much space.
 MIN_SAVING = 0.05
+# A lossless copy costs nothing, but rewriting a file for less than this isn't worth it: a cloud
+# drive would upload it all again.
+LOSSLESS_MIN_SAVING = 0.02
 
 # Codecs a video can already be in for compressing it again to be pointless: the app's own output.
 COMPACT_CODECS = {"hevc": "H.265", "av1": "AV1"}
@@ -49,11 +58,11 @@ RETRY_DELAY = 1.0  # seconds
 _HIDDEN_OR_SYSTEM = 0x2 | 0x4  # FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
 
 
-# ---------------------------------------------------------------- finding videos
+# ---------------------------------------------------------------- finding videos and photos
 
 
 def is_video_name(name: str, extensions: set[str]) -> bool:
-    """Whether a file name is a video to compress: not a macOS "._" side file or an unfinished copy."""
+    """Whether a file name is one to compress, a video or a photo: not a macOS "._" side file or an unfinished copy."""
     stem, ext = os.path.splitext(name)
     return ext.lower() in extensions and not name.startswith("._") and not stem.lower().endswith(PARTIAL_TAG)
 
@@ -71,7 +80,8 @@ def _skip_folder(entry: os.DirEntry) -> bool:
 def find_videos(
     folder: Path, extensions: set[str], stop: Callable[[], bool] = lambda: False
 ) -> Iterator[tuple[Path, int]]:
-    """Yield (path, size in bytes) for each video in folder and its subfolders, one folder at a time.
+    """Yield (path, size in bytes) for each file with one of the extensions in folder and its
+    subfolders, one folder at a time.
 
     Leaves out hidden and system folders, links, and the files is_video_name rejects. Folders that
     can't be read are passed over. Checks stop() before each folder, and ends early when it is true.
@@ -157,13 +167,13 @@ def check_copy(original: MediaInfo, copy: MediaInfo) -> str:
     return ""
 
 
-def save_copy(partial: Path, output: Path) -> Outcome:
-    """Give a finished compressed video its real name, next to an original that stays as it is."""
+def save_copy(partial: Path, output: Path, noun: str = "video") -> Outcome:
+    """Give a finished compressed file its real name, next to an original that stays as it is."""
     try:
         _retry(lambda: os.replace(partial, output))
     except OSError as exc:
         remove_quietly(partial)
-        return Outcome(Verdict.FAILED, reason="Couldn't save the compressed video", details=str(exc))
+        return Outcome(Verdict.FAILED, reason=f"Couldn't save the compressed {noun}", details=str(exc))
     return Outcome(Verdict.SAVED, output)
 
 
@@ -171,37 +181,45 @@ def replace_original(
     original: Path,
     partial: Path,
     final: Path,
-    original_info: MediaInfo,
-    copy_info: MediaInfo,
+    original_info: MediaInfo | None,
+    copy_info: MediaInfo | None,
     trash: Callable[[Path], bool] | None,
+    *,
+    problem: str | None = None,
+    min_saving: float = MIN_SAVING,
+    noun: str = "video",
 ) -> Outcome:
-    """Put the finished compressed video partial in place of original, under the name final.
+    """Put the finished compressed file partial in place of original, under the name final.
 
-    The compressed video must look complete (see check_copy) and be at least MIN_SAVING smaller,
-    or the original is kept. It gets the original's dates. trash moves a file to the Recycle Bin
-    and says whether it did; with None, the original is deleted for good.
+    The compressed file must check out and be at least min_saving smaller, or the original is
+    kept. For a video, check_copy compares the two infos; for a photo, which was checked as it
+    was made, problem says what is wrong with it ("" for nothing). The file gets the original's
+    dates. trash moves a file to the Recycle Bin and says whether it did; with None, the original
+    is deleted for good. noun names the file in messages: "video" or "photo".
     """
     try:
         before = original.stat()
         copy_size = partial.stat().st_size
     except OSError as exc:
-        return _keep_original(original, partial, Verdict.FAILED, "Couldn't read the files", str(exc))
+        return _keep_original(original, partial, Verdict.FAILED, "Couldn't read the files", str(exc), noun)
 
-    problem = check_copy(original_info, copy_info)
+    if problem is None:
+        problem = check_copy(original_info or MediaInfo(None, None, None, None), copy_info or MediaInfo(None, None, None, None))
     if problem:
         return _keep_original(
-            original, partial, Verdict.FAILED, "Didn't check out; original kept", f"{problem} The original was kept."
+            original, partial, Verdict.FAILED, "Didn't check out; original kept", f"{problem} The original was kept.", noun
         )
 
     saving = 1 - copy_size / before.st_size if before.st_size else 0.0
-    if saving < MIN_SAVING:
+    if saving < min_saving:
         reason = f"Would save only {saving:.0%}" if saving > 0 else "Wasn't any smaller"
         return _keep_original(
             original,
             partial,
             Verdict.KEPT,
             reason,
-            f"Compressing saved less than {MIN_SAVING:.0%}, so the original was kept as it was.",
+            f"Compressing saved less than {min_saving:.0%}, so the original was kept as it was.",
+            noun,
         )
 
     same_name = same_file_name(final, original)
@@ -212,6 +230,7 @@ def replace_original(
             Verdict.FAILED,
             f"{final.name} already exists",
             f"There's already a different file named {final.name} here, so the original was kept.",
+            noun,
         )
 
     keep_dates(before, partial)
@@ -221,7 +240,7 @@ def replace_original(
             note = f"The original is in the {TRASH_NAME}."
         elif original.exists():
             return _keep_original(
-                original, partial, Verdict.FAILED, f"Couldn't move the original to the {TRASH_NAME}", "The original was kept."
+                original, partial, Verdict.FAILED, f"Couldn't move the original to the {TRASH_NAME}", "The original was kept.", noun
             )
         else:  # Windows deletes files too big for the Recycle Bin instead
             note = f"The original was deleted, as it couldn't go to the {TRASH_NAME}."
@@ -231,8 +250,8 @@ def replace_original(
             # The original is gone: whatever happens, this file must stay.
             return Outcome(
                 Verdict.FAILED,
-                reason="Couldn't rename the compressed video",
-                details=f"{note} The compressed video is still at {partial}.\n\n{exc}",
+                reason=f"Couldn't rename the compressed {noun}",
+                details=f"{note} The compressed {noun} is still at {partial}.\n\n{exc}",
             )
         return Outcome(Verdict.SAVED, final, details=note)
 
@@ -241,14 +260,14 @@ def replace_original(
             _retry(lambda: os.replace(partial, final))  # one step: either file is always there
         except OSError as exc:
             return _keep_original(
-                original, partial, Verdict.FAILED, "Couldn't replace the original", f"Is it open in another program?\n\n{exc}"
+                original, partial, Verdict.FAILED, "Couldn't replace the original", f"Is it open in another program?\n\n{exc}", noun
             )
         return Outcome(Verdict.SAVED, final, details="The original was deleted.")
 
     try:
         _retry(lambda: os.replace(partial, final))
     except OSError as exc:
-        return _keep_original(original, partial, Verdict.FAILED, "Couldn't save the compressed video", str(exc))
+        return _keep_original(original, partial, Verdict.FAILED, f"Couldn't save the compressed {noun}", str(exc), noun)
     try:
         _retry(original.unlink)
     except OSError as exc:
@@ -262,12 +281,14 @@ def replace_original(
     return Outcome(Verdict.SAVED, final, details=f"The original, {original.name}, was deleted.")
 
 
-def _keep_original(original: Path, partial: Path, verdict: Verdict, reason: str, details: str) -> Outcome:
-    """Throw the compressed video away, as long as the original is still there."""
+def _keep_original(
+    original: Path, partial: Path, verdict: Verdict, reason: str, details: str, noun: str = "video"
+) -> Outcome:
+    """Throw the compressed file away, as long as the original is still there."""
     if original.exists():
         remove_quietly(partial)
     else:
-        details += f"\n\nThe original isn't there anymore, so the compressed video was left at {partial}."
+        details += f"\n\nThe original isn't there anymore, so the compressed {noun} was left at {partial}."
     return Outcome(verdict, reason=reason, details=details)
 
 

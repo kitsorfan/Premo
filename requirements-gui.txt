@@ -1,5 +1,6 @@
 # The desktop app (video_compressor_app.py) and its build (build.py).
 PySide6-Essentials>=6.8
 imageio-ffmpeg>=0.5
+pillow>=12  # reads and writes photos: JPEG, PNG and AVIF
 cryptography>=44  # checks the signature of an update before the packaged app installs it
 pyinstaller>=6.11

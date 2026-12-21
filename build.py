@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build Video Space Saver with FFmpeg inside: an installer and a portable zip on Windows,
-an AppImage and a .deb package on Linux.
+"""Build Video Space Saver with FFmpeg and jpegtran inside: an installer and a portable zip on
+Windows, an AppImage and a .deb package on Linux.
 
 One-time setup, from this folder:
 
@@ -29,19 +29,31 @@ makes one portable executable instead, and no packages. It needs no folder, but 
 start takes 10 seconds or more: Windows has to unpack and virus-scan about 170 MB of files each time.
 
 The version comes from APP_VERSION in video_compressor_app.py.
+
+jpegtran, for lossless JPEGs, comes from libjpeg-turbo's official release, downloaded and checked
+against the SHA-256 hashes below. On Windows, unpacking it needs 7-Zip (winget install 7zip.7zip).
+
+    build.py --fetch-jpegtran
+
+only fetches it, into build/jpegtran, where the app finds it when it runs from this folder.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
+import io
 import os
 import platform
+import posixpath
 import shutil
 import struct
 import subprocess
 import sys
 import sysconfig
+import tarfile
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -52,7 +64,7 @@ PACKAGE_NAME = "video-space-saver"  # on Linux: the .deb package, its command an
 HOMEPAGE = "https://github.com/kitsorfan/VideoSpaceSaver"
 AUTHOR = "Kitsos Orfanopoulos"
 MAINTAINER = f"{AUTHOR} <16962623+kitsorfan@users.noreply.github.com>"
-SUMMARY = "Make videos smaller while keeping them looking the same"
+SUMMARY = "Make videos and photos smaller while keeping them looking the same"
 IS_WINDOWS = sys.platform == "win32"
 
 # Machine type -> (AppImage architecture, Debian architecture)
@@ -90,9 +102,21 @@ VIDEO_MIME_TYPES = [
     "video/x-flv",
     "video/mpeg",
     "video/mp2t",
+    "image/jpeg",
+    "image/png",
 ]
 # Python packages whose license files go out with the app. imageio-ffmpeg supplies the FFmpeg binary.
-LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "pyinstaller", "imageio-ffmpeg", "cryptography", "cffi")
+LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "pyinstaller", "imageio-ffmpeg", "cryptography", "cffi", "pillow")
+
+# libjpeg-turbo's official build, for its jpegtran: (download, SHA-256) by system and machine.
+LIBJPEG_TURBO_VERSION = "3.2.2"
+LIBJPEG_TURBO_URL = "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/{version}/{name}"
+LIBJPEG_TURBO_DOWNLOADS = {
+    ("win32", "amd64"): ("libjpeg-turbo-3.2.2-vc-x64.exe", "840e57bcadd672694fdd7e5c1dee92b46a388a5c07d86cdd7189353ed1f4d702"),
+    ("linux", "amd64"): ("libjpeg-turbo-official_3.2.2_amd64.deb", "40922c3c597c204626dda0dc853c30950e8df28611389a5211e475482d82ff5b"),
+    ("linux", "arm64"): ("libjpeg-turbo-official_3.2.2_arm64.deb", "64679978a31bdcac82adbcec601b82fbd4ca1c02608b95b030489e90b8420b3e"),
+}
+JPEGTRAN_DIR = BUILD / "jpegtran"  # photo_files.find_jpegtran looks here when the app runs from source
 
 
 # ---------------------------------------------------------------- tools and assets
@@ -108,6 +132,95 @@ def find_ffmpeg() -> Path:
         if found:
             return Path(found)
     sys.exit("FFmpeg not found. Run: pip install imageio-ffmpeg")
+
+
+def find_7zip() -> Path | None:
+    found = shutil.which("7z")
+    if found:
+        return Path(found)
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+        if base and (Path(base) / "7-Zip" / "7z.exe").is_file():
+            return Path(base) / "7-Zip" / "7z.exe"
+    return None
+
+
+def fetch_jpegtran() -> list[Path]:
+    """Put jpegtran, the library it needs and libjpeg-turbo's license in JPEGTRAN_DIR.
+
+    Returns jpegtran and its library, to bundle side by side: jpeg62.dll on Windows, libjpeg.so.62 on
+    Linux (photo_files points jpegtran at it there). Nothing downloaded is run here.
+    """
+    system = "win32" if IS_WINDOWS else "linux"
+    machine = "amd64" if IS_WINDOWS else LINUX_ARCHES[platform.machine().lower()][1]
+    if (system, machine) not in LIBJPEG_TURBO_DOWNLOADS:
+        sys.exit(f"There's no official libjpeg-turbo build to take jpegtran from for {system} on {machine}.")
+    name, sha256 = LIBJPEG_TURBO_DOWNLOADS[(system, machine)]
+    wanted = ["jpegtran.exe", "jpeg62.dll"] if IS_WINDOWS else ["jpegtran", "libjpeg.so.62"]
+    if all((JPEGTRAN_DIR / file).is_file() for file in wanted) and (JPEGTRAN_DIR / "VERSION").is_file():
+        if (JPEGTRAN_DIR / "VERSION").read_text(encoding="utf-8").strip() == sha256:
+            return [JPEGTRAN_DIR / file for file in wanted]
+
+    download = BUILD / name
+    if not download.is_file() or hashlib.sha256(download.read_bytes()).hexdigest() != sha256:
+        url = LIBJPEG_TURBO_URL.format(version=LIBJPEG_TURBO_VERSION, name=name)
+        print(f"Downloading {url}")
+        BUILD.mkdir(exist_ok=True)
+        with urllib.request.urlopen(url, timeout=120) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != sha256:
+            sys.exit(f"{name} doesn't match its SHA-256 hash in build.py, so it wasn't used.")
+        download.write_bytes(data)
+
+    if JPEGTRAN_DIR.exists():
+        shutil.rmtree(JPEGTRAN_DIR)
+    JPEGTRAN_DIR.mkdir(parents=True)
+    if IS_WINDOWS:
+        seven_zip = find_7zip()
+        if seven_zip is None:
+            sys.exit("Unpacking libjpeg-turbo's installer needs 7-Zip. Install it (winget install 7zip.7zip) and run this again.")
+        unpacked = BUILD / "libjpeg-turbo"
+        if unpacked.exists():
+            shutil.rmtree(unpacked)
+        members = ["bin/jpegtran.exe", "bin/jpeg62.dll", "doc/LICENSE.md", "doc/README.ijg"]
+        subprocess.run([str(seven_zip), "x", "-y", f"-o{unpacked}", str(download), *members], check=True, stdout=subprocess.DEVNULL)
+        files = {"jpegtran.exe": "bin/jpegtran.exe", "jpeg62.dll": "bin/jpeg62.dll", "LICENSE.md": "doc/LICENSE.md", "README.ijg": "doc/README.ijg"}
+        for target, member in files.items():
+            shutil.copy2(unpacked / member, JPEGTRAN_DIR / target)
+    else:
+        files = {
+            "jpegtran": "opt/libjpeg-turbo/bin/jpegtran",
+            "libjpeg.so.62": f"opt/libjpeg-turbo/{'lib64' if machine == 'amd64' else 'lib'}/libjpeg.so.62",
+            "LICENSE.md": f"usr/share/doc/libjpeg-turbo-official-{LIBJPEG_TURBO_VERSION}/LICENSE.md",
+            "README.ijg": f"usr/share/doc/libjpeg-turbo-official-{LIBJPEG_TURBO_VERSION}/README.ijg",
+        }
+        with tarfile.open(fileobj=io.BytesIO(deb_member(download.read_bytes(), "data.tar"))) as archive:
+            by_name = {posixpath.normpath(info.name): info for info in archive.getmembers()}
+            for target, member in files.items():
+                info = by_name[member]
+                while info.issym():  # libjpeg.so.62 links to the versioned file
+                    member = posixpath.normpath(posixpath.join(posixpath.dirname(member), info.linkname))
+                    info = by_name[member]
+                source = archive.extractfile(info)
+                assert source is not None, member
+                (JPEGTRAN_DIR / target).write_bytes(source.read())
+        for target in ("jpegtran", "libjpeg.so.62"):
+            (JPEGTRAN_DIR / target).chmod(0o755)
+    (JPEGTRAN_DIR / "VERSION").write_text(sha256 + "\n", encoding="utf-8")
+    return [JPEGTRAN_DIR / file for file in wanted]
+
+
+def deb_member(deb: bytes, prefix: str) -> bytes:
+    """The member of a .deb (an ar archive) whose name starts with prefix, such as data.tar.xz."""
+    if not deb.startswith(b"!<arch>\n"):
+        sys.exit("That isn't a .deb package.")
+    pos = 8
+    while pos + 60 <= len(deb):
+        header = deb[pos : pos + 60]
+        name, size = header[:16].decode().strip().rstrip("/"), int(header[48:58])
+        if name.startswith(prefix):
+            return deb[pos + 60 : pos + 60 + size]
+        pos += 60 + size + size % 2
+    sys.exit(f"The .deb package has no {prefix}.")
 
 
 def find_inno_setup() -> Path | None:
@@ -186,6 +299,8 @@ def collect_licenses(dest: Path, ffmpeg: Path) -> None:
     dest.mkdir(parents=True)
     shutil.copy2(ROOT / "LICENSE", dest / "LICENSE.txt")
     shutil.copy2(ROOT / "THIRD-PARTY-NOTICES.md", dest)
+    shutil.copy2(JPEGTRAN_DIR / "LICENSE.md", dest / "libjpeg-turbo-LICENSE.md")
+    shutil.copy2(JPEGTRAN_DIR / "README.ijg", dest / "libjpeg-turbo-README.ijg.txt")
     for text in sorted((ROOT / "packaging" / "licenses").glob("*.txt")):
         shutil.copy2(text, dest)
 
@@ -218,7 +333,8 @@ SPEC_ANALYSIS = """# Generated by build.py; edit that instead.
 a = Analysis(
     [{script!r}],
     pathex=[{root!r}],
-    binaries=[({ffmpeg!r}, ".")],  # found at run time by compress_mp4.resolve_ffmpeg_binary
+    # Found at run time by compress_mp4.resolve_ffmpeg_binary and photo_files.find_jpegtran.
+    binaries=[({ffmpeg!r}, "."), *[(path, ".") for path in {jpegtran!r}]],
     datas={datas!r},
     excludes=["imageio_ffmpeg", "tkinter"],  # imageio_ffmpeg would bundle a second ffmpeg
 )
@@ -237,7 +353,7 @@ exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name={name!r}, console=False,
 """
 
 
-def run_pyinstaller(ffmpeg: Path, licenses: Path, onefile: bool, version: str) -> None:
+def run_pyinstaller(ffmpeg: Path, jpegtran: list[Path], licenses: Path, onefile: bool, version: str) -> None:
     windows_options = ""
     if IS_WINDOWS:
         icon = BUILD / "icon.ico"
@@ -252,6 +368,7 @@ def run_pyinstaller(ffmpeg: Path, licenses: Path, onefile: bool, version: str) -
             script=str(ROOT / "video_compressor_app.py"),
             root=str(ROOT),
             ffmpeg=str(ffmpeg),
+            jpegtran=[str(path) for path in jpegtran],
             # A one-file build carries its licenses inside; a folder build gets a visible licenses folder.
             datas=[(str(licenses), "licenses")] if onefile else [],
             name=EXE_NAME,
@@ -295,9 +412,9 @@ def desktop_entry(command: str) -> str:
         f"Exec={command} %F\n"
         f"Icon={PACKAGE_NAME}\n"
         "Terminal=false\n"
-        "Categories=AudioVideo;Video;\n"
+        "Categories=AudioVideo;Video;Graphics;\n"
         f"MimeType={';'.join(VIDEO_MIME_TYPES)};\n"
-        "Keywords=compress;shrink;smaller;video;hevc;h265;av1;ffmpeg;\n"
+        "Keywords=compress;shrink;smaller;video;photo;hevc;h265;av1;avif;jpeg;ffmpeg;\n"
     )
 
 
@@ -359,9 +476,10 @@ def build_deb(app_dir: Path, icons: dict[int, bytes], version: str, arch: str) -
         f"Depends: {', '.join(DEB_DEPENDS)}\n"
         f"Homepage: {HOMEPAGE}\n"
         f"Description: {SUMMARY}\n"
-        " Drag videos or folders onto the window, pick a quality and press Start.\n"
-        " Video Space Saver re-encodes them to H.265 (HEVC) or AV1 with its own copy\n"
-        " of FFmpeg, on an NVIDIA graphics card when there is one.\n",
+        " Drag videos, photos or folders onto the window, pick a quality and press Start.\n"
+        " Video Space Saver re-encodes videos to H.265 (HEVC) or AV1 with its own copy\n"
+        " of FFmpeg, on an NVIDIA graphics card when there is one. Photos become smaller\n"
+        " JPEGs or AVIFs, or smaller JPEGs and PNGs with exactly the same pixels.\n",
         encoding="utf-8",
     )
 
@@ -373,7 +491,8 @@ def build_deb(app_dir: Path, icons: dict[int, bytes], version: str, arch: str) -
 
 def package_linux(app_dir: Path, version: str) -> list[Path]:
     appimage_arch, deb_arch = LINUX_ARCHES[platform.machine().lower()]
-    (app_dir / "_internal" / "ffmpeg").chmod(0o755)
+    for program in ("ffmpeg", "jpegtran"):
+        (app_dir / "_internal" / program).chmod(0o755)
     icons = icon_pngs((48, 64, 128, 256))
     built = []
 
@@ -402,6 +521,9 @@ def main() -> None:
     parser.add_argument(
         "--onefile", action="store_true", help="one portable executable instead of a folder and packages (slow to start on Windows)"
     )
+    parser.add_argument(
+        "--fetch-jpegtran", action="store_true", help="only fetch jpegtran into build/jpegtran, for running the app and its tests from source"
+    )
     args = parser.parse_args()
 
     if IS_WINDOWS:
@@ -413,14 +535,19 @@ def main() -> None:
     else:
         sys.exit("build.py makes the Windows and Linux apps; other systems aren't supported yet.")
 
+    BUILD.mkdir(exist_ok=True)
+    jpegtran = fetch_jpegtran()
+    if args.fetch_jpegtran:
+        print(f"jpegtran is at {jpegtran[0]}")
+        return
+
     from video_compressor_app import APP_VERSION
 
-    BUILD.mkdir(exist_ok=True)
     ffmpeg = BUILD / ("ffmpeg.exe" if IS_WINDOWS else "ffmpeg")  # the name compress_mp4.resolve_ffmpeg_binary looks for
     shutil.copy2(find_ffmpeg(), ffmpeg)
     licenses = BUILD / "licenses"
     collect_licenses(licenses, ffmpeg)
-    run_pyinstaller(ffmpeg, licenses, args.onefile, APP_VERSION)
+    run_pyinstaller(ffmpeg, jpegtran, licenses, args.onefile, APP_VERSION)
 
     if args.onefile:
         exe = DIST / (f"{EXE_NAME}.exe" if IS_WINDOWS else EXE_NAME)

@@ -24,7 +24,7 @@ print(
 | **Ubuntu, Debian, Linux Mint, Pop!_OS** | [VideoSpaceSaver-amd64.deb]({REPO}/releases/download/{tag}/VideoSpaceSaver-amd64.deb) | `sudo apt install ./VideoSpaceSaver-amd64.deb` |
 | **Any Linux** (x86_64) | [VideoSpaceSaver-x86_64.AppImage]({REPO}/releases/download/{tag}/VideoSpaceSaver-x86_64.AppImage) | `chmod +x VideoSpaceSaver-x86_64.AppImage`, then run it. |
 
-FFmpeg is included, so there's nothing else to install.
+FFmpeg and jpegtran are included, so there's nothing else to install.
 
 > [!NOTE]
 > The Windows downloads aren't code-signed, so Windows may say **"Windows protected your PC"**. Click **More info**, then **Run anyway**.

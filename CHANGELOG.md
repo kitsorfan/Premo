@@ -2,6 +2,23 @@
 
 All notable changes to Video Space Saver. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Photos.** JPEGs and PNGs can now be compressed along with videos. A new setting, **Compress**, chooses **Videos and photos**, **Only videos** or **Only photos**, and the queue shows only the files you chose. Photos have their own settings, with their own **Quality** slider:
+  - **JPEG**, the default, opens everywhere. At **Balanced**, photos straight from a phone or camera often come out around half the size.
+  - **AVIF** is about a third smaller than JPEG at the same quality, but opening it needs Windows 11, Android 12, iOS 16 or newer.
+  - **JPEG, lossless** keeps every pixel the same, and makes JPEGs 5–10% smaller with jpegtran, which is now included.
+  - PNGs are always made smaller without changing a pixel.
+- Photos keep their date, place and camera details (EXIF), XMP and colour profile, and **Replace the originals** works for them too: JPEGs keep their names, and become `.avif` files if you choose AVIF. A compressed photo must be at least 5% smaller (2% for lossless), or the original stays.
+- Photos that hold more than a picture, such as motion photos with a short video, HDR photos with a gain map or portrait photos with a depth map, are left as they are, so that part isn't lost.
+
+### Changed
+
+- If you used an earlier version, **Compress** starts at **Only videos**, so folders you add work as before. New installs start at **Videos and photos**.
+- **Next to each original** no longer names the copies itself; the line under **Save to** does, for each kind of file.
+
 ## [1.6.0] - 2026-12-21
 
 ### Added
@@ -104,6 +121,7 @@ The first public release.
 - Linux: an AppImage for any distribution, and a .deb package for Ubuntu, Debian and their relatives.
 - FFmpeg is included in every download.
 
+[Unreleased]: https://github.com/kitsorfan/VideoSpaceSaver/compare/v1.6.0...HEAD
 [1.6.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.6.0
 [1.5.0]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.5.0
 [1.4.1]: https://github.com/kitsorfan/VideoSpaceSaver/releases/tag/v1.4.1

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "video-space-saver"
 dynamic = ["version"]
-description = "Make videos smaller while keeping them looking the same: H.265 and AV1, on the NVIDIA GPU or the CPU."
+description = "Make videos and photos smaller while keeping them looking the same: H.265 and AV1 videos, on the NVIDIA GPU or the CPU, and JPEG, AVIF or lossless photos."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,8 +14,9 @@ requires-python = ">=3.10"
 dependencies = [
     "PySide6-Essentials>=6.8",
     "imageio-ffmpeg>=0.5",
+    "pillow>=12",
 ]
-keywords = ["video", "compression", "ffmpeg", "hevc", "h265", "av1", "nvenc"]
+keywords = ["video", "photo", "compression", "ffmpeg", "hevc", "h265", "av1", "nvenc", "jpeg", "avif", "png"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: X11 Applications :: Qt",
@@ -24,6 +25,7 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics :: Graphics Conversion",
     "Topic :: Multimedia :: Video :: Conversion",
 ]
 
@@ -44,7 +46,16 @@ video-space-saver = "video_compressor_app:main"
 compress-video = "compress_mp4:main"
 
 [tool.setuptools]
-py-modules = ["compress_mp4", "encode_job", "update_check", "update_install", "update_signing", "video_compressor_app", "video_files"]
+py-modules = [
+    "compress_mp4",
+    "encode_job",
+    "photo_files",
+    "update_check",
+    "update_install",
+    "update_signing",
+    "video_compressor_app",
+    "video_files",
+]
 
 [tool.setuptools.dynamic]
 version = { attr = "video_compressor_app.APP_VERSION" }
