@@ -2,6 +2,22 @@
 
 All notable changes to Premo, called Video Space Saver up to 1.8.0. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Intel and AMD graphics cards.** Videos are now compressed on Intel graphics (Quick Sync) and on AMD cards (AMF) on Windows, and on either through VA-API on Linux, not only on NVIDIA cards. Most laptops have Intel graphics, so they no longer fall back to the much slower CPU. **Automatic** tries an NVIDIA card first, as its files are the smallest of the three; you can also choose **Intel GPU** or **AMD GPU** under **Encoder** (**Intel or AMD GPU** on Linux). Their files come out bigger than an NVIDIA card's at the same quality: about a fifth bigger, on the Intel graphics we measured. AV1 still needs an NVIDIA RTX 40-series card.
+- **Estimate**, next to **Start**, tries your settings on a few of the files, and says how much space **Start** would save and about how long it would take. Nothing is saved, and the queue stays as it is.
+- **Preview.** Right-click a file and choose **Preview with these settings** to see 10 seconds of a video, or a whole photo, compressed, over the original. Drag the line between the two to compare them, at actual size if you like, or play the compressed part.
+- **Pause** holds the queue where it is while you need the computer, and **Resume** goes on from there: the file being compressed carries on where it stopped.
+- **Let other programs go first**, on by default, compresses at low priority, so the computer stays quick for whatever else you're doing.
+- **When finished** puts the computer to sleep, or shuts it down, once the queue is done, after a minute in which you can cancel. It's for that time only. And when the queue is finished while the window isn't in front, a notification says so.
+- The command-line tool takes `--gpu qsv` and `--gpu amf` on Windows and `--gpu vaapi` on Linux, with `--hw-quality` for their quality.
+
+### Fixed
+
+- The command-line tool's `--gpu auto` checks that there's an NVIDIA card that encodes, rather than only that FFmpeg could use one, and uses the CPU when there isn't.
+
 ## [2.1.0] - 2026-12-22
 
 ### Changed

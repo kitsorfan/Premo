@@ -145,10 +145,10 @@ def test_only_counted_texts_have_a_singular_and_a_plural(language: str) -> None:
 def test_translations_are_not_left_in_english(language: str) -> None:
     # Words that are the same in both languages: names, formats, and some technical words.
     same = {
-        "el": {"{size} KB", "{size} MB", "{size} GB", "{size} TB", "Codec"},
+        "el": {"{size} KB", "{size} MB", "{size} GB", "{size} TB", "Codec", "GPU (VA-API) · H.265"},
         "fr": {
             "Codec", "Format", "Photos", "Photos ({patterns})", "Photo · {format}", "{n} photo", "Version {version}",
-            "{seconds} s", "{minutes} min", "{hours} h {minutes} min",
+            "{seconds} s", "{minutes} min", "{hours} h {minutes} min", "GPU (VA-API) · H.265", "Original · {size}", "Pause",
         },
     }[language]
     untranslated = {english for english, translation in CATALOGS[language].items() if english in forms(translation)}

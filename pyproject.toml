@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "premo"
 dynamic = ["version"]
-description = "Make videos and photos smaller while keeping them looking the same: H.265 and AV1 videos, on the NVIDIA GPU or the CPU, and JPEG, AVIF or lossless photos."
+description = "Make videos and photos smaller while keeping them looking the same: H.265 and AV1 videos, on an NVIDIA, Intel or AMD graphics card or the CPU, and JPEG, AVIF or lossless photos."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -50,6 +50,7 @@ py-modules = [
     "compress_mp4",
     "encode_job",
     "photo_files",
+    "samples",
     "translations",
     "translations_el",
     "translations_fr",

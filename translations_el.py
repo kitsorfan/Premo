@@ -57,6 +57,9 @@ TRANSLATIONS = {
     "lossless PNG": "PNG χωρίς απώλειες",
     "NVIDIA GPU · H.265": "GPU NVIDIA · H.265",
     "NVIDIA GPU · AV1": "GPU NVIDIA · AV1",
+    "Intel GPU · H.265": "GPU Intel · H.265",
+    "AMD GPU · H.265": "GPU AMD · H.265",
+    "GPU (VA-API) · H.265": "GPU (VA-API) · H.265",
     "CPU · H.265": "Επεξεργαστής · H.265",
     "H.265 plays on almost any recent phone, TV or PC.": "Το H.265 παίζει σε σχεδόν κάθε πρόσφατο κινητό, τηλεόραση ή υπολογιστή.",
     "AV1 is 15–20% smaller than H.265, but older phones and TVs can't play it.": (
@@ -304,11 +307,24 @@ TRANSLATIONS = {
     "Videos": "Βίντεο",
     "Encoder": "Κωδικοποιητής",
     "Automatic: GPU when available": "Αυτόματα: GPU όταν υπάρχει",
-    "Uses the NVIDIA graphics card when there is one, and the CPU otherwise.": (
-        "Χρησιμοποιεί την κάρτα γραφικών NVIDIA όταν υπάρχει, αλλιώς τον επεξεργαστή."
+    "Uses the graphics card when there is one that can encode, NVIDIA's first, and the CPU otherwise.": (
+        "Χρησιμοποιεί την κάρτα γραφικών όταν υπάρχει κάποια που κωδικοποιεί, πρώτα της NVIDIA, αλλιώς τον επεξεργαστή."
     ),
     "NVIDIA GPU (NVENC)": "GPU NVIDIA (NVENC)",
     "Always the NVIDIA graphics card: by far the fastest.": "Πάντα την κάρτα γραφικών NVIDIA: με διαφορά η πιο γρήγορη.",
+    "Intel GPU (Quick Sync)": "GPU Intel (Quick Sync)",
+    "Always the Intel graphics: fast, but files come out bigger than with an NVIDIA card or the CPU.": (
+        "Πάντα τα γραφικά Intel: γρήγορα, αλλά τα αρχεία βγαίνουν μεγαλύτερα απ' ό,τι με κάρτα NVIDIA ή με τον επεξεργαστή."
+    ),
+    "AMD GPU (AMF)": "GPU AMD (AMF)",
+    "Always the AMD graphics card: fast, but files come out bigger than with an NVIDIA card or the CPU.": (
+        "Πάντα την κάρτα γραφικών AMD: γρήγορη, αλλά τα αρχεία βγαίνουν μεγαλύτερα απ' ό,τι με κάρτα NVIDIA ή με τον επεξεργαστή."
+    ),
+    "Intel or AMD GPU (VA-API)": "GPU Intel ή AMD (VA-API)",
+    "Always the Intel or AMD graphics card: fast, but files come out bigger than with an NVIDIA card or the CPU.": (
+        "Πάντα την κάρτα γραφικών Intel ή AMD: γρήγορη, αλλά τα αρχεία βγαίνουν μεγαλύτερα απ' ό,τι με κάρτα NVIDIA "
+        "ή με τον επεξεργαστή."
+    ),
     "CPU (x265)": "Επεξεργαστής (x265)",
     "Works on any PC, but is many times slower than the graphics card.": (
         "Δουλεύει σε κάθε υπολογιστή, αλλά είναι πολλές φορές πιο αργός από την κάρτα γραφικών."
@@ -370,6 +386,45 @@ TRANSLATIONS = {
     ),
     "Keep the computer awake": "Κρατήστε τον υπολογιστή ανοιχτό",
     "Needs systemd-inhibit, which this computer doesn't have.": "Χρειάζεται το systemd-inhibit, που δεν υπάρχει σε αυτόν τον υπολογιστή.",
+    "Let other programs go first": "Πρώτα τα άλλα προγράμματα",
+    "Compress at low priority: the programs you use get the processor first, so the computer\n"
+    "stays quick to respond. When nothing else needs it, compressing still goes at full speed.": (
+        "Συμπίεση με χαμηλή προτεραιότητα: τα προγράμματα που χρησιμοποιείτε παίρνουν πρώτα τον επεξεργαστή,\n"
+        "ώστε ο υπολογιστής να αποκρίνεται γρήγορα. Όταν δεν τον χρειάζεται τίποτε άλλο, η συμπίεση τρέχει με πλήρη ταχύτητα."
+    ),
+    # What the computer does once the queue is finished: shown after "When finished:".
+    "Do nothing": "Καμία ενέργεια",
+    "Leave the computer as it is.": "Ο υπολογιστής μένει όπως είναι.",
+    "Sleep": "Αναστολή λειτουργίας",
+    "Put the computer to sleep, after a minute in which you can cancel.": (
+        "Ο υπολογιστής μπαίνει σε αναστολή λειτουργίας, μετά από ένα λεπτό στο οποίο μπορείτε να το ακυρώσετε."
+    ),
+    "Shut down": "Τερματισμός λειτουργίας",
+    "Shut the computer down, after a minute in which you can cancel.": (
+        "Ο υπολογιστής τερματίζεται, μετά από ένα λεπτό στο οποίο μπορείτε να το ακυρώσετε."
+    ),
+    "What the computer does once the queue is finished, unless you stop it first.\n"
+    "For this time only: afterwards, and each time the app opens, it's back to Do nothing.": (
+        "Τι κάνει ο υπολογιστής όταν τελειώσει η ουρά, εκτός αν τη σταματήσετε πριν.\n"
+        "Μόνο για αυτήν τη φορά: μετά, και κάθε φορά που ανοίγει η εφαρμογή, επιστρέφει σε «Καμία ενέργεια»."
+    ),
+    "When finished: {action}": "Στο τέλος: {action}",
+    "Needs systemctl, which this computer doesn't have.": "Χρειάζεται το systemctl, που δεν υπάρχει σε αυτόν τον υπολογιστή.",
+    "Estimate": "Εκτίμηση",
+    "Compress a few seconds of some of the videos, and some of the photos, to see how much space\n"
+    "Start would save, and how long it would take. Nothing is saved, and the queue stays as it is.": (
+        "Συμπίεση λίγων δευτερολέπτων από μερικά βίντεο, και μερικών φωτογραφιών, για να δείτε πόσο χώρο\n"
+        "θα εξοικονομούσε η «Έναρξη» και πόσο θα διαρκούσε. Τίποτα δεν αποθηκεύεται, και η ουρά μένει ως έχει."
+    ),
+    "Stop estimating.": "Διακοπή της εκτίμησης.",
+    "Pause": "Παύση",
+    "Hold the compressing where it is, to have the computer to yourself for a while.\n"
+    "Nothing is lost: Resume goes on from there.": (
+        "Η συμπίεση σταματά εκεί που βρίσκεται, για να έχετε τον υπολογιστή δικό σας για λίγο.\n"
+        "Δεν χάνεται τίποτα: η «Συνέχεια» προχωρά από εκεί."
+    ),
+    "Resume": "Συνέχεια",
+    "Go on compressing from where it was paused.": "Η συμπίεση συνεχίζει από εκεί που σταμάτησε.",
     "Open output folder": "Άνοιγμα φακέλου εξόδου",
     "Start": "Έναρξη",
     "Stop": "Διακοπή",
@@ -425,14 +480,31 @@ TRANSLATIONS = {
     "Many times slower than the GPU, for files that are barely smaller.": (
         "Πολλές φορές πιο αργά από την GPU, για αρχεία ελάχιστα μικρότερα."
     ),
-    "Looking for an NVIDIA GPU…": "Αναζήτηση GPU NVIDIA…",
-    "No NVIDIA GPU found, so the CPU will encode. This is much slower.": (
-        "Δεν βρέθηκε GPU NVIDIA, οπότε θα κωδικοποιεί ο επεξεργαστής. Αυτό είναι πολύ πιο αργό."
+    "Looking for a graphics card…": "Αναζήτηση κάρτας γραφικών…",
+    "No graphics card that can encode was found, so the CPU will encode. This is much slower.": (
+        "Δεν βρέθηκε κάρτα γραφικών που να κωδικοποιεί, οπότε θα κωδικοποιεί ο επεξεργαστής. Αυτό είναι πολύ πιο αργό."
     ),
     "NVIDIA GPU found, so encoding will be fast.": "Βρέθηκε GPU NVIDIA, οπότε η κωδικοποίηση θα είναι γρήγορη.",
     "NVIDIA GPU (not available here)": "GPU NVIDIA (δεν υπάρχει εδώ)",
     "No NVIDIA graphics card that can encode H.265 was found on this PC.": (
         "Δεν βρέθηκε σε αυτόν τον υπολογιστή κάρτα γραφικών NVIDIA που να κωδικοποιεί H.265."
+    ),
+    "Intel GPU found, so encoding will be fast.": "Βρέθηκε GPU Intel, οπότε η κωδικοποίηση θα είναι γρήγορη.",
+    "Intel GPU (not available here)": "GPU Intel (δεν υπάρχει εδώ)",
+    "No Intel graphics that can encode H.265 were found on this PC.": (
+        "Δεν βρέθηκαν σε αυτόν τον υπολογιστή γραφικά Intel που να κωδικοποιούν H.265."
+    ),
+    "AMD GPU found, so encoding will be fast.": "Βρέθηκε GPU AMD, οπότε η κωδικοποίηση θα είναι γρήγορη.",
+    "AMD GPU (not available here)": "GPU AMD (δεν υπάρχει εδώ)",
+    "No AMD graphics card that can encode H.265 was found on this PC.": (
+        "Δεν βρέθηκε σε αυτόν τον υπολογιστή κάρτα γραφικών AMD που να κωδικοποιεί H.265."
+    ),
+    "Graphics card found (VA-API), so encoding will be fast.": (
+        "Βρέθηκε κάρτα γραφικών (VA-API), οπότε η κωδικοποίηση θα είναι γρήγορη."
+    ),
+    "Intel or AMD GPU (not available here)": "GPU Intel ή AMD (δεν υπάρχει εδώ)",
+    "No graphics card that encodes H.265 through VA-API was found on this PC.": (
+        "Δεν βρέθηκε σε αυτόν τον υπολογιστή κάρτα γραφικών που να κωδικοποιεί H.265 μέσω VA-API."
     ),
     "AV1 (needs an RTX 40 GPU)": "AV1 (θέλει GPU RTX 40)",
     "Encoding AV1 needs an NVIDIA RTX 40-series graphics card or newer.": (
@@ -442,8 +514,8 @@ TRANSLATIONS = {
     "Lossless JPEGs need jpegtran, from libjpeg-turbo, which wasn't found.": (
         "Τα JPEG χωρίς απώλειες χρειάζονται το jpegtran, από το libjpeg-turbo, που δεν βρέθηκε."
     ),
-    "No usable NVIDIA GPU was found. Choose Automatic or CPU.": (
-        "Δεν βρέθηκε GPU NVIDIA που να μπορεί να χρησιμοποιηθεί. Επιλέξτε «Αυτόματα» ή «Επεξεργαστής»."
+    "No usable graphics card of that kind was found. Choose Automatic or CPU.": (
+        "Δεν βρέθηκε κάρτα γραφικών αυτού του είδους που να μπορεί να χρησιμοποιηθεί. Επιλέξτε «Αυτόματα» ή «Επεξεργαστής»."
     ),
     "AV1 needs an NVIDIA RTX 40 GPU. Set the encoder to Automatic, or choose H.265.": (
         "Το AV1 θέλει GPU NVIDIA RTX 40. Ορίστε τον κωδικοποιητή σε «Αυτόματα», ή επιλέξτε H.265."
@@ -523,6 +595,16 @@ TRANSLATIONS = {
     "Compressing {position} of {total}:  {name}": "Συμπίεση {position} από {total}:  {name}",
     "Photo · {format}": "Φωτογραφία · {format}",
     "{speed}× real time": "{speed}× πραγματικός χρόνος",
+    "Paused at {position} of {total}:  {name}": "Παύση στο {position} από {total}:  {name}",
+    "Press Resume to go on from where it is.": "Πατήστε «Συνέχεια» για να συνεχίσει από εκεί που είναι.",
+    "The photo is being finished first.": "Η φωτογραφία ολοκληρώνεται πρώτα.",
+    "Paused, with {done} of {total} done.": "Σε παύση, με {done} από {total} έτοιμα.",
+    "Press Resume to go on with the next file.": "Πατήστε «Συνέχεια» για να προχωρήσετε στο επόμενο αρχείο.",
+    # The window's title.
+    "Paused · {percent}  ·  {app}": "Παύση · {percent}  ·  {app}",
+    # In the queue's Status column.
+    "Paused · {percent}": "Παύση · {percent}",
+    "Paused": "Σε παύση",
     # ---- when a batch ends
     "Stopped.": "Διακόπηκε.",
     "The unfinished file was deleted. Press Start to continue with the rest.": (
@@ -615,6 +697,70 @@ TRANSLATIONS = {
     "Tick “Replace outputs that already exist” to compress {files} again with these settings.": (
         "Επιλέξτε «Αντικατάσταση υπαρχόντων αντιγράφων» για να συμπιεστεί ξανά {files} με αυτές τις ρυθμίσεις.",
         "Επιλέξτε «Αντικατάσταση υπαρχόντων αντιγράφων» για να συμπιεστούν ξανά {files} με αυτές τις ρυθμίσεις.",
+    ),
+    # ---- once the queue is finished
+    "The queue is finished. The computer goes to sleep in {n} second.": (
+        "Η ουρά τελείωσε. Ο υπολογιστής μπαίνει σε αναστολή λειτουργίας σε {n} δευτερόλεπτο.",
+        "Η ουρά τελείωσε. Ο υπολογιστής μπαίνει σε αναστολή λειτουργίας σε {n} δευτερόλεπτα.",
+    ),
+    "The queue is finished. The computer shuts down in {n} second.": (
+        "Η ουρά τελείωσε. Ο υπολογιστής τερματίζεται σε {n} δευτερόλεπτο.",
+        "Η ουρά τελείωσε. Ο υπολογιστής τερματίζεται σε {n} δευτερόλεπτα.",
+    ),
+    "Sleep now": "Αναστολή τώρα",
+    "Shut down now": "Τερματισμός τώρα",
+    "The computer couldn't be put to sleep:\n\n{error}": "Ο υπολογιστής δεν μπόρεσε να μπει σε αναστολή λειτουργίας:\n\n{error}",
+    "The computer couldn't be shut down:\n\n{error}": "Ο υπολογιστής δεν μπόρεσε να τερματιστεί:\n\n{error}",
+    # ---- the estimate
+    "Estimating: trying the settings on a few of the files, {done} of {total}…": (
+        "Εκτίμηση: δοκιμή των ρυθμίσεων σε λίγα από τα αρχεία, {done} από {total}…"
+    ),
+    # {time} isn't last, as it can end in a full stop: "5 δευτ."
+    "Estimate: about {size} saved ({percent} smaller), in about {time}.": (
+        "Εκτίμηση: περίπου {time}, με εξοικονόμηση περίπου {size} ({percent} λιγότερος χώρος)."
+    ),
+    "Estimate: hardly any space saved, in about {time}.": "Εκτίμηση: περίπου {time}, σχεδόν χωρίς εξοικονόμηση χώρου.",
+    # ---- the preview
+    "Preview with these settings…": "Προεπισκόπηση με αυτές τις ρυθμίσεις…",
+    "Compress part of it with the settings as they are, and compare it with the original.": (
+        "Συμπίεση ενός μέρους του με τις τρέχουσες ρυθμίσεις, και σύγκριση με το πρωτότυπο."
+    ),
+    "Preview: {name}": "Προεπισκόπηση: {name}",
+    "Frame {number}": "Καρέ {number}",
+    "Actual size": "Πραγματικό μέγεθος",
+    "Show a pixel of the picture as a pixel of the screen, to see the finest detail.": (
+        "Κάθε pixel της εικόνας ως ένα pixel της οθόνης, για να φαίνεται και η πιο μικρή λεπτομέρεια."
+    ),
+    "Play compressed part": "Αναπαραγωγή συμπιεσμένου μέρους",
+    "The part that was compressed, in your video player. Its sound is compressed as Start would.": (
+        "Το μέρος που συμπιέστηκε, στο πρόγραμμα αναπαραγωγής σας. Ο ήχος του είναι συμπιεσμένος όπως με την «Έναρξη»."
+    ),
+    "Compressing {seconds} seconds of the video with the settings as they are…": (
+        "Συμπίεση {seconds} δευτερολέπτων του βίντεο με τις τρέχουσες ρυθμίσεις…"
+    ),
+    "Compressing the photo with the settings as they are…": "Συμπίεση της φωτογραφίας με τις τρέχουσες ρυθμίσεις…",
+    "Finding the same frames in the original and the compressed part…": (
+        "Εύρεση των ίδιων καρέ στο πρωτότυπο και στο συμπιεσμένο μέρος…"
+    ),
+    "The preview couldn't be made.": "Η προεπισκόπηση δεν μπόρεσε να γίνει.",
+    "The frames to compare couldn't be read.": "Τα καρέ για σύγκριση δεν μπόρεσαν να διαβαστούν.",
+    "Original · {size}": "Πρωτότυπο · {size}",
+    "Compressed · {size} ({change})": "Συμπιεσμένο · {size} ({change})",
+    "{seconds} seconds from {start} on, compressed on {encoder}. The whole video would come to "
+    "about {size}, against {original} now.": (
+        "{seconds} δευτερόλεπτα από το {start} και μετά, συμπιεσμένα με {encoder}. Ολόκληρο το βίντεο θα έβγαινε "
+        "περίπου {size}, έναντι {original} τώρα."
+    ),
+    # A photo's.
+    "Compressed as {format}.": "Συμπιεσμένη ως {format}.",
+    "Drag the line to compare the two. Nothing is saved: Start compresses for real.": (
+        "Σύρετε τη γραμμή για να τα συγκρίνετε. Τίποτα δεν αποθηκεύεται: η «Έναρξη» συμπιέζει στ' αλήθεια."
+    ),
+    "Start skips this video, as it's already in {codec}. This is what it would be like anyway.": (
+        "Η «Έναρξη» παραλείπει αυτό το βίντεο, καθώς είναι ήδη σε {codec}. Να πώς θα ήταν πάντως."
+    ),
+    "Replacing would keep this original: compressing it wouldn't save enough space.": (
+        "Με την αντικατάσταση, αυτό το πρωτότυπο θα έμενε: η συμπίεσή του δεν θα εξοικονομούσε αρκετό χώρο."
     ),
     # ---- closing
     "A video is still being compressed.\n\nStop it, and restart with version {version}? The unfinished file will be deleted.": (

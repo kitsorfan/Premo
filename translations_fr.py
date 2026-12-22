@@ -58,6 +58,9 @@ TRANSLATIONS = {
     "lossless PNG": "PNG sans perte",
     "NVIDIA GPU · H.265": "GPU NVIDIA · H.265",
     "NVIDIA GPU · AV1": "GPU NVIDIA · AV1",
+    "Intel GPU · H.265": "GPU Intel · H.265",
+    "AMD GPU · H.265": "GPU AMD · H.265",
+    "GPU (VA-API) · H.265": "GPU (VA-API) · H.265",
     "CPU · H.265": "Processeur · H.265",
     "H.265 plays on almost any recent phone, TV or PC.": (
         "Le H.265 se lit sur presque tous les téléphones, téléviseurs et PC récents."
@@ -307,11 +310,24 @@ TRANSLATIONS = {
     "Videos": "Vidéos",
     "Encoder": "Encodeur",
     "Automatic: GPU when available": "Automatique : GPU si disponible",
-    "Uses the NVIDIA graphics card when there is one, and the CPU otherwise.": (
-        "Utilise la carte graphique NVIDIA s'il y en a une, sinon le processeur."
+    "Uses the graphics card when there is one that can encode, NVIDIA's first, and the CPU otherwise.": (
+        "Utilise la carte graphique s'il y en a une qui sait encoder, NVIDIA en premier, sinon le processeur."
     ),
     "NVIDIA GPU (NVENC)": "GPU NVIDIA (NVENC)",
     "Always the NVIDIA graphics card: by far the fastest.": "Toujours la carte graphique NVIDIA : de loin la plus rapide.",
+    "Intel GPU (Quick Sync)": "GPU Intel (Quick Sync)",
+    "Always the Intel graphics: fast, but files come out bigger than with an NVIDIA card or the CPU.": (
+        "Toujours la puce graphique Intel : rapide, mais les fichiers sont plus gros qu'avec une carte NVIDIA ou le processeur."
+    ),
+    "AMD GPU (AMF)": "GPU AMD (AMF)",
+    "Always the AMD graphics card: fast, but files come out bigger than with an NVIDIA card or the CPU.": (
+        "Toujours la carte graphique AMD : rapide, mais les fichiers sont plus gros qu'avec une carte NVIDIA ou le processeur."
+    ),
+    "Intel or AMD GPU (VA-API)": "GPU Intel ou AMD (VA-API)",
+    "Always the Intel or AMD graphics card: fast, but files come out bigger than with an NVIDIA card or the CPU.": (
+        "Toujours la carte graphique Intel ou AMD : rapide, mais les fichiers sont plus gros qu'avec une carte NVIDIA "
+        "ou le processeur."
+    ),
     "CPU (x265)": "Processeur (x265)",
     "Works on any PC, but is many times slower than the graphics card.": (
         "Fonctionne sur tout PC, mais bien plus lentement que la carte graphique."
@@ -375,6 +391,45 @@ TRANSLATIONS = {
     ),
     "Keep the computer awake": "Gardez l'ordinateur allumé",
     "Needs systemd-inhibit, which this computer doesn't have.": "Nécessite systemd-inhibit, absent de cet ordinateur.",
+    "Let other programs go first": "Priorité aux autres programmes",
+    "Compress at low priority: the programs you use get the processor first, so the computer\n"
+    "stays quick to respond. When nothing else needs it, compressing still goes at full speed.": (
+        "Compresse en priorité basse : les programmes que vous utilisez passent d'abord sur le processeur,\n"
+        "et l'ordinateur reste réactif. Quand rien d'autre n'en a besoin, la compression va toujours à pleine vitesse."
+    ),
+    # What the computer does once the queue is finished: shown after "When finished:".
+    "Do nothing": "Ne rien faire",
+    "Leave the computer as it is.": "Laisser l'ordinateur tel quel.",
+    "Sleep": "Mettre en veille",
+    "Put the computer to sleep, after a minute in which you can cancel.": (
+        "Mettre l'ordinateur en veille, après une minute pendant laquelle vous pouvez annuler."
+    ),
+    "Shut down": "Éteindre",
+    "Shut the computer down, after a minute in which you can cancel.": (
+        "Éteindre l'ordinateur, après une minute pendant laquelle vous pouvez annuler."
+    ),
+    "What the computer does once the queue is finished, unless you stop it first.\n"
+    "For this time only: afterwards, and each time the app opens, it's back to Do nothing.": (
+        "Ce que fait l'ordinateur une fois la file terminée, sauf si vous l'arrêtez avant.\n"
+        "Pour cette fois seulement : ensuite, et à chaque ouverture de l'application, c'est de nouveau Ne rien faire."
+    ),
+    "When finished: {action}": "À la fin : {action}",
+    "Needs systemctl, which this computer doesn't have.": "Nécessite systemctl, absent de cet ordinateur.",
+    "Estimate": "Estimer",
+    "Compress a few seconds of some of the videos, and some of the photos, to see how much space\n"
+    "Start would save, and how long it would take. Nothing is saved, and the queue stays as it is.": (
+        "Compresse quelques secondes de certaines vidéos, et certaines photos, pour savoir combien de place\n"
+        "Démarrer ferait gagner, et en combien de temps. Rien n'est enregistré, et la file reste telle quelle."
+    ),
+    "Stop estimating.": "Arrêter l'estimation.",
+    "Pause": "Pause",
+    "Hold the compressing where it is, to have the computer to yourself for a while.\n"
+    "Nothing is lost: Resume goes on from there.": (
+        "Met la compression en attente là où elle en est, pour avoir l'ordinateur à vous un moment.\n"
+        "Rien n'est perdu : Reprendre continue à partir de là."
+    ),
+    "Resume": "Reprendre",
+    "Go on compressing from where it was paused.": "Reprendre la compression là où elle a été mise en pause.",
     "Open output folder": "Ouvrir le dossier de sortie",
     "Start": "Démarrer",
     "Stop": "Arrêter",
@@ -430,14 +485,29 @@ TRANSLATIONS = {
     "Many times slower than the GPU, for files that are barely smaller.": (
         "Bien plus lent que le GPU, pour des fichiers à peine plus petits."
     ),
-    "Looking for an NVIDIA GPU…": "Recherche d'un GPU NVIDIA…",
-    "No NVIDIA GPU found, so the CPU will encode. This is much slower.": (
-        "Aucun GPU NVIDIA trouvé : le processeur encodera, ce qui est bien plus lent."
+    "Looking for a graphics card…": "Recherche d'une carte graphique…",
+    "No graphics card that can encode was found, so the CPU will encode. This is much slower.": (
+        "Aucune carte graphique capable d'encoder n'a été trouvée : le processeur encodera, ce qui est bien plus lent."
     ),
     "NVIDIA GPU found, so encoding will be fast.": "GPU NVIDIA trouvé : l'encodage sera rapide.",
     "NVIDIA GPU (not available here)": "GPU NVIDIA (non disponible ici)",
     "No NVIDIA graphics card that can encode H.265 was found on this PC.": (
         "Aucune carte graphique NVIDIA capable d'encoder en H.265 n'a été trouvée sur ce PC."
+    ),
+    "Intel GPU found, so encoding will be fast.": "GPU Intel trouvé : l'encodage sera rapide.",
+    "Intel GPU (not available here)": "GPU Intel (non disponible ici)",
+    "No Intel graphics that can encode H.265 were found on this PC.": (
+        "Aucune puce graphique Intel capable d'encoder en H.265 n'a été trouvée sur ce PC."
+    ),
+    "AMD GPU found, so encoding will be fast.": "GPU AMD trouvé : l'encodage sera rapide.",
+    "AMD GPU (not available here)": "GPU AMD (non disponible ici)",
+    "No AMD graphics card that can encode H.265 was found on this PC.": (
+        "Aucune carte graphique AMD capable d'encoder en H.265 n'a été trouvée sur ce PC."
+    ),
+    "Graphics card found (VA-API), so encoding will be fast.": "Carte graphique trouvée (VA-API) : l'encodage sera rapide.",
+    "Intel or AMD GPU (not available here)": "GPU Intel ou AMD (non disponible ici)",
+    "No graphics card that encodes H.265 through VA-API was found on this PC.": (
+        "Aucune carte graphique capable d'encoder en H.265 via VA-API n'a été trouvée sur ce PC."
     ),
     "AV1 (needs an RTX 40 GPU)": "AV1 (GPU RTX 40 requis)",
     "Encoding AV1 needs an NVIDIA RTX 40-series graphics card or newer.": (
@@ -447,8 +517,8 @@ TRANSLATIONS = {
     "Lossless JPEGs need jpegtran, from libjpeg-turbo, which wasn't found.": (
         "Le JPEG sans perte nécessite jpegtran, de libjpeg-turbo, qui est introuvable."
     ),
-    "No usable NVIDIA GPU was found. Choose Automatic or CPU.": (
-        "Aucun GPU NVIDIA utilisable n'a été trouvé. Choisissez Automatique ou Processeur."
+    "No usable graphics card of that kind was found. Choose Automatic or CPU.": (
+        "Aucune carte graphique utilisable de ce type n'a été trouvée. Choisissez Automatique ou Processeur."
     ),
     "AV1 needs an NVIDIA RTX 40 GPU. Set the encoder to Automatic, or choose H.265.": (
         "L'AV1 nécessite un GPU NVIDIA RTX 40. Réglez l'encodeur sur Automatique, ou choisissez H.265."
@@ -526,6 +596,16 @@ TRANSLATIONS = {
     "Compressing {position} of {total}:  {name}": "Compression {position} sur {total} :  {name}",
     "Photo · {format}": "Photo · {format}",
     "{speed}× real time": "{speed}× le temps réel",
+    "Paused at {position} of {total}:  {name}": "En pause à {position} sur {total} :  {name}",
+    "Press Resume to go on from where it is.": "Cliquez sur Reprendre pour continuer à partir de là.",
+    "The photo is being finished first.": "La photo en cours est d'abord terminée.",
+    "Paused, with {done} of {total} done.": "En pause après {done} sur {total}.",
+    "Press Resume to go on with the next file.": "Cliquez sur Reprendre pour passer au fichier suivant.",
+    # The window's title.
+    "Paused · {percent}  ·  {app}": "En pause · {percent}  ·  {app}",
+    # In the queue's Status column.
+    "Paused · {percent}": "En pause · {percent}",
+    "Paused": "En pause",
     # ---- when a batch ends
     "Stopped.": "Arrêté.",
     "The unfinished file was deleted. Press Start to continue with the rest.": (
@@ -617,6 +697,69 @@ TRANSLATIONS = {
     "Press Start when you're ready.": "Cliquez sur Démarrer quand vous voulez.",
     "Tick “Replace outputs that already exist” to compress {files} again with these settings.": (
         "Cochez « Remplacer les copies existantes » pour compresser de nouveau {files} avec ces réglages."
+    ),
+    # ---- once the queue is finished
+    "The queue is finished. The computer goes to sleep in {n} second.": (
+        "La file est terminée. L'ordinateur se met en veille dans {n} seconde.",
+        "La file est terminée. L'ordinateur se met en veille dans {n} secondes.",
+    ),
+    "The queue is finished. The computer shuts down in {n} second.": (
+        "La file est terminée. L'ordinateur s'éteint dans {n} seconde.",
+        "La file est terminée. L'ordinateur s'éteint dans {n} secondes.",
+    ),
+    "Sleep now": "Mettre en veille maintenant",
+    "Shut down now": "Éteindre maintenant",
+    "The computer couldn't be put to sleep:\n\n{error}": "L'ordinateur n'a pas pu être mis en veille :\n\n{error}",
+    "The computer couldn't be shut down:\n\n{error}": "L'ordinateur n'a pas pu être éteint :\n\n{error}",
+    # ---- the estimate
+    "Estimating: trying the settings on a few of the files, {done} of {total}…": (
+        "Estimation : essai des réglages sur quelques fichiers, {done} sur {total}…"
+    ),
+    "Estimate: about {size} saved ({percent} smaller), in about {time}.": (
+        "Estimation : environ {size} économisés ({percent} de moins), en environ {time}."
+    ),
+    "Estimate: hardly any space saved, in about {time}.": "Estimation : presque aucune place gagnée, en environ {time}.",
+    # ---- the preview
+    "Preview with these settings…": "Aperçu avec ces réglages…",
+    "Compress part of it with the settings as they are, and compare it with the original.": (
+        "Compresse une partie du fichier avec les réglages actuels, et la compare à l'original."
+    ),
+    "Preview: {name}": "Aperçu : {name}",
+    "Frame {number}": "Image {number}",
+    "Actual size": "Taille réelle",
+    "Show a pixel of the picture as a pixel of the screen, to see the finest detail.": (
+        "Afficher chaque pixel de l'image sur un pixel de l'écran, pour voir les moindres détails."
+    ),
+    "Play compressed part": "Lire la partie compressée",
+    "The part that was compressed, in your video player. Its sound is compressed as Start would.": (
+        "La partie compressée, dans votre lecteur vidéo. Son son est compressé comme le ferait Démarrer."
+    ),
+    "Compressing {seconds} seconds of the video with the settings as they are…": (
+        "Compression de {seconds} secondes de la vidéo avec les réglages actuels…"
+    ),
+    "Compressing the photo with the settings as they are…": "Compression de la photo avec les réglages actuels…",
+    "Finding the same frames in the original and the compressed part…": (
+        "Recherche des mêmes images dans l'original et dans la partie compressée…"
+    ),
+    "The preview couldn't be made.": "L'aperçu n'a pas pu être créé.",
+    "The frames to compare couldn't be read.": "Les images à comparer n'ont pas pu être lues.",
+    "Original · {size}": "Original · {size}",
+    "Compressed · {size} ({change})": "Compressé · {size} ({change})",
+    "{seconds} seconds from {start} on, compressed on {encoder}. The whole video would come to "
+    "about {size}, against {original} now.": (
+        "{seconds} secondes à partir de {start}, compressées avec {encoder}. La vidéo entière ferait "
+        "environ {size}, contre {original} aujourd'hui."
+    ),
+    # A photo's.
+    "Compressed as {format}.": "Compressée en {format}.",
+    "Drag the line to compare the two. Nothing is saved: Start compresses for real.": (
+        "Faites glisser la ligne pour comparer les deux. Rien n'est enregistré : Démarrer compresse pour de vrai."
+    ),
+    "Start skips this video, as it's already in {codec}. This is what it would be like anyway.": (
+        "Démarrer ignore cette vidéo, déjà en {codec}. Voici quand même ce qu'elle donnerait."
+    ),
+    "Replacing would keep this original: compressing it wouldn't save enough space.": (
+        "Le remplacement garderait cet original : le compresser ne ferait pas gagner assez de place."
     ),
     # ---- closing
     "A video is still being compressed.\n\nStop it, and restart with version {version}? The unfinished file will be deleted.": (

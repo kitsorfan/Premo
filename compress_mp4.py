@@ -2,7 +2,7 @@
 """Compress video file(s) to smaller MP4s while keeping visually near-identical quality.
 
 Supports common input containers (.mp4, .avi, .mkv, .mov, ...); output is HEVC (H.265), or AV1 with
---codec av1, in an MKV or MP4 container.
+--codec av1, in an MKV or MP4 container. Encodes on the CPU, or on an NVIDIA, Intel or AMD graphics card.
 
 Requirements:
 - ffmpeg (or python package imageio-ffmpeg)
@@ -18,7 +18,11 @@ import argparse
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+
+# Keep the test encodes from flashing a console window when the windowed app runs them.
+_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 # Input containers we accept. Camcorders record .mts and .m2ts (AVCHD), .mod and .tod (JVC, Panasonic),
 # .dv (MiniDV tapes) and .vob (DVD camcorders); older phones record .3gp.
@@ -46,6 +50,105 @@ NVENC_ENCODERS = {"hevc": "hevc_nvenc", "av1": "av1_nvenc"}
 DEFAULT_NVENC_CQ = {"hevc": 30, "av1": 37}
 # The faster "hq" tune needs a value about this much lower to reach the same quality.
 HQ_TUNE_CQ_OFFSET = -4
+
+# Intel and AMD graphics cards: Intel's Quick Sync and AMD's AMF on Windows, and VA-API, which drives
+# both, on Linux. They make H.265; AV1 stays with NVIDIA's encoder.
+HARDWARE_ENCODERS = {"qsv": "hevc_qsv", "amf": "hevc_amf", "vaapi": "hevc_vaapi"}
+HARDWARE_APIS = ("qsv", "amf") if sys.platform == "win32" else ("vaapi",)  # the ones each system has
+GPU_ENCODERS = frozenset(NVENC_ENCODERS.values()) | frozenset(HARDWARE_ENCODERS.values())
+
+# Their quality values for the same quality as libx265 at CRF 25 (the app's "Balanced"), measured with
+# VMAF on a 1080p phone video. Intel cards have ICQ, "intelligent constant quality", through Quick Sync
+# or VA-API. AMD cards only have a constant QP: the one that gave an Intel card the same quality, with
+# files about a quarter bigger than ICQ's.
+DEFAULT_HW_QUALITY = {"icq": 21, "qp": 29}
+# Their speed settings: slower ones make files a few percent smaller at the same quality.
+DEFAULT_HW_PRESET = {"qsv": "slower", "amf": "quality", "vaapi": ""}
+
+# A tiny frame to try an encoder on: ffmpeg being built with one says nothing about the card.
+_TEST_INPUT = ["-f", "lavfi", "-i", "color=c=black:s=320x240:d=0.2", "-frames:v", "1"]
+
+
+@dataclass(frozen=True)
+class HardwareEncoder:
+    """An Intel or AMD graphics card's H.265 encoder that works on this PC: see find_hardware_encoder."""
+
+    api: str  # "qsv", "amf" or "vaapi": see HARDWARE_ENCODERS
+    ten_bit: bool = True  # Main 10, as NVENC makes; older cards only make 8-bit H.265
+    device: str | None = None  # VA-API's render node, such as /dev/dri/renderD128
+    low_power: bool = False  # VA-API on Intel cards that only encode in their low-power mode
+    icq: bool = True  # Intel's ICQ, which VA-API only has on Intel cards; a constant QP otherwise
+
+    @property
+    def encoder(self) -> str:
+        return HARDWARE_ENCODERS[self.api]
+
+    @property
+    def quality_kind(self) -> str:
+        """What its quality value is: "icq" (Intel's), or "qp" (AMD's): see DEFAULT_HW_QUALITY."""
+        return "icq" if self.api == "qsv" or (self.api == "vaapi" and self.icq) else "qp"
+
+    def input_args(self) -> list[str]:
+        """What goes before the input: the card VA-API encodes on."""
+        return ["-vaapi_device", self.device] if self.api == "vaapi" and self.device else []
+
+    def upload_filter(self) -> str:
+        """What ends the video filters: VA-API encodes frames that are on the card already."""
+        return f"format={'p010' if self.ten_bit else 'nv12'},hwupload" if self.api == "vaapi" else ""
+
+    def encoder_args(self, quality: int, preset: str = "") -> list[str]:
+        """The encoder's settings after -c:v: quality is of its quality_kind."""
+        profile = ["-profile:v", "main10" if self.ten_bit else "main"]
+        pixels = ["-pix_fmt", "p010le" if self.ten_bit else "nv12"]
+        if self.api == "qsv":
+            return ["-preset", preset or DEFAULT_HW_PRESET["qsv"], "-global_quality", str(quality), *pixels, *profile]
+        if self.api == "amf":
+            qp = str(quality)
+            speed = preset or DEFAULT_HW_PRESET["amf"]
+            return ["-usage", "transcoding", "-quality", speed, "-rc", "cqp", "-qp_i", qp, "-qp_p", qp, *pixels, *profile]
+        if self.icq:
+            rate = ["-rc_mode", "ICQ", "-global_quality", str(quality)]
+        else:
+            rate = ["-rc_mode", "CQP", "-qp", str(quality)]
+        return [*rate, *profile, *(["-low_power", "1"] if self.low_power else [])]
+
+
+def encoder_runs(ffmpeg_bin: str, encoder_args: list[str], before_input: list[str] | None = None, video_filter: str = "") -> bool:
+    """Whether ffmpeg encodes a tiny frame with these settings (-c:v and the rest)."""
+    cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", *(before_input or []), *_TEST_INPUT]
+    if video_filter:
+        cmd.extend(["-vf", video_filter])
+    cmd.extend([*encoder_args, "-f", "null", "-"])
+    try:
+        return subprocess.run(cmd, capture_output=True, creationflags=_NO_WINDOW, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def nvenc_works(ffmpeg_bin: str, codec: str = "hevc") -> bool:
+    """Whether there's an NVIDIA graphics card that encodes this codec in 10-bit."""
+    if codec == "av1":
+        return encoder_runs(ffmpeg_bin, ["-c:v", "av1_nvenc", "-pix_fmt", "p010le"])
+    return encoder_runs(ffmpeg_bin, ["-c:v", "hevc_nvenc", "-profile:v", "main10", "-pix_fmt", "p010le"])
+
+
+def find_hardware_encoder(ffmpeg_bin: str, api: str) -> HardwareEncoder | None:
+    """The way this PC's Intel or AMD graphics card encodes H.265 through api, if it does: tried on a
+    tiny frame with the settings the real encodes use, 10-bit first."""
+    if api not in HARDWARE_ENCODERS:
+        return None
+    devices: list[str | None] = [None]
+    if api == "vaapi":
+        devices = [str(node) for node in sorted(Path("/dev/dri").glob("renderD*"))]
+    for device in devices:
+        for low_power in (False, True) if api == "vaapi" else (False,):
+            for icq in (True, False) if api == "vaapi" else (True,):  # Intel's ICQ first
+                for ten_bit in (True, False):
+                    hardware = HardwareEncoder(api, ten_bit, device, low_power, icq)
+                    args = ["-c:v", hardware.encoder, *hardware.encoder_args(DEFAULT_HW_QUALITY[hardware.quality_kind])]
+                    if encoder_runs(ffmpeg_bin, args, hardware.input_args(), hardware.upload_filter()):
+                        return hardware
+    return None
 
 
 def run_command(cmd: list[str]) -> None:
@@ -92,27 +195,39 @@ def encoder_available(ffmpeg_bin: str, encoder_name: str) -> bool:
     return encoder_name in probe.stdout
 
 
-def choose_video_encoder(ffmpeg_bin: str, gpu_mode: str, codec: str = "hevc") -> str:
+def choose_video_encoder(ffmpeg_bin: str, gpu_mode: str, codec: str = "hevc") -> tuple[str, HardwareEncoder | None]:
+    """The encoder to use, and with an Intel or AMD card's, how that card encodes."""
     nvenc = NVENC_ENCODERS[codec]
-    if codec == "av1" and gpu_mode == "off":
+    if codec == "av1" and gpu_mode not in ("auto", "nvenc"):
         # This ffmpeg's only CPU AV1 encoder (libaom) is far too slow to be practical.
         print("Error: --codec av1 needs an NVIDIA GPU that encodes AV1 (RTX 40 series or newer); "
               "use --gpu auto or --gpu nvenc.", file=sys.stderr)
         raise SystemExit(2)
 
     if gpu_mode == "off":
-        return "libx265"
+        return "libx265", None
 
     if gpu_mode == "nvenc" or codec == "av1":
         if not encoder_available(ffmpeg_bin, nvenc):
             print(f"Error: ffmpeg does not provide '{nvenc}'.", file=sys.stderr)
             raise SystemExit(2)
-        return nvenc
+        return nvenc, None
 
-    # auto
-    if encoder_available(ffmpeg_bin, nvenc):
-        return nvenc
-    return "libx265"
+    if gpu_mode in HARDWARE_ENCODERS:
+        hardware = find_hardware_encoder(ffmpeg_bin, gpu_mode)
+        if hardware is None:
+            print(f"Error: no graphics card here encodes H.265 with '{HARDWARE_ENCODERS[gpu_mode]}'.", file=sys.stderr)
+            raise SystemExit(2)
+        return hardware.encoder, hardware
+
+    # auto: the first graphics card that really encodes, NVIDIA's first
+    if nvenc_works(ffmpeg_bin):
+        return nvenc, None
+    for api in HARDWARE_APIS:
+        hardware = find_hardware_encoder(ffmpeg_bin, api)
+        if hardware is not None:
+            return hardware.encoder, hardware
+    return "libx265", None
 
 
 def parse_args() -> argparse.Namespace:
@@ -176,11 +291,21 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--gpu",
-        choices=["off", "auto", "nvenc"],
+        choices=["off", "auto", "nvenc", *HARDWARE_ENCODERS],
         default="off",
         help=(
-            "GPU mode. 'nvenc' uses NVIDIA hardware encoding. "
-            "'auto' uses NVENC if available, else CPU x265. Default: off."
+            "GPU mode. 'nvenc' uses an NVIDIA card; 'qsv' (Intel) and 'amf' (AMD) are for Windows, "
+            "'vaapi' (Intel or AMD) for Linux. 'auto' uses the first graphics card that works, NVIDIA's "
+            "first, else CPU x265. Default: off."
+        ),
+    )
+    parser.add_argument(
+        "--hw-quality",
+        type=int,
+        default=None,
+        help=(
+            "Quality for Intel and AMD cards (qsv, amf, vaapi): lower=better/larger. Default: "
+            f"{DEFAULT_HW_QUALITY['icq']} for Intel cards (ICQ), {DEFAULT_HW_QUALITY['qp']} for AMD cards (QP)."
         ),
     )
     parser.add_argument(
@@ -249,6 +374,9 @@ def validate_ranges(args: argparse.Namespace) -> None:
     highest = 63 if args.codec == "av1" else 51
     if not (0 <= args.nvenc_cq <= highest):
         print(f"Error: --nvenc-cq must be between 0 and {highest}.", file=sys.stderr)
+        raise SystemExit(2)
+    if args.hw_quality is not None and not (1 <= args.hw_quality <= 51):
+        print("Error: --hw-quality must be between 1 and 51.", file=sys.stderr)
         raise SystemExit(2)
 
 
@@ -319,14 +447,26 @@ def build_ffmpeg_cmd(
     progress: bool = False,
     nvenc_tune: str = "uhq",
     nvenc_multipass: bool = False,
+    hardware: HardwareEncoder | None = None,
+    hw_quality: int | None = None,
+    hw_preset: str = "",
+    start: float | None = None,
+    seconds: float | None = None,
 ) -> list[str]:
     """Build the ffmpeg command line.
 
-    video_encoder is libx265, hevc_nvenc or av1_nvenc.
+    video_encoder is libx265, hevc_nvenc or av1_nvenc, or an Intel or AMD card's, as hardware says.
     With progress=True, ffmpeg writes key=value progress blocks to stdout and only
     warnings and errors to stderr, for callers that show their own progress (the GUI).
+    start and seconds encode only that part of the video, as a sample: frame for frame, without
+    the duplicated or dropped frames a constant frame rate could take, so each frame can be
+    compared with the original's.
     """
     nvenc = video_encoder in NVENC_ENCODERS.values()
+    if video_encoder in HARDWARE_ENCODERS.values():
+        assert hardware is not None and hardware.encoder == video_encoder, "say how the card encodes"
+    else:
+        hardware = None
     cmd: list[str] = [
         ffmpeg_bin,
         "-hide_banner",
@@ -338,9 +478,17 @@ def build_ffmpeg_cmd(
         # Decode on the GPU as well: about 2.5x faster end to end than CPU decoding.
         # For formats the GPU cannot decode, ffmpeg falls back to the CPU by itself.
         cmd.extend(["-hwaccel", "cuda"])
+    if hardware is not None:
+        cmd.extend(hardware.input_args())
+    if start:
+        cmd.extend(["-ss", f"{start:.3f}"])
     cmd += [
         "-i",
         str(input_path),
+    ]
+    if seconds:
+        cmd.extend(["-t", f"{seconds:.3f}", "-fps_mode", "passthrough"])
+    cmd += [
         "-map",
         "0:v",
         "-map",
@@ -363,6 +511,8 @@ def build_ffmpeg_cmd(
     video_filter = DEINTERLACE_FILTER
     if video_encoder == "libx265":
         video_filter += f",{X265_PIXEL_FORMATS}"
+    elif hardware is not None and hardware.upload_filter():
+        video_filter += f",{hardware.upload_filter()}"
     cmd.extend(["-vf", video_filter])
 
     if container == "mkv":
@@ -394,6 +544,9 @@ def build_ffmpeg_cmd(
 
     if video_encoder == "libx265":
         cmd.extend(["-preset", cpu_preset, "-crf", str(crf)])
+    elif hardware is not None:
+        quality = hw_quality if hw_quality is not None else DEFAULT_HW_QUALITY[hardware.quality_kind]
+        cmd.extend(hardware.encoder_args(quality, hw_preset))
     else:
         cmd.extend(
             [
@@ -452,7 +605,7 @@ def main() -> None:
     validate_ranges(args)
     input_files = collect_input_files(args.input, args.recursive)
     output_files = resolve_output_paths(args, input_files)
-    video_encoder = choose_video_encoder(ffmpeg_bin, args.gpu, args.codec)
+    video_encoder, hardware = choose_video_encoder(ffmpeg_bin, args.gpu, args.codec)
     total = len(input_files)
 
     print("Starting compression...")
@@ -485,6 +638,8 @@ def main() -> None:
             container=args.container,
             nvenc_tune=args.nvenc_tune,
             nvenc_multipass=args.nvenc_multipass,
+            hardware=hardware,
+            hw_quality=args.hw_quality,
         )
         run_command(ffmpeg_cmd)
         print_size_report(input_path, output_path)

@@ -31,7 +31,7 @@ from typing import Callable
 from PIL import Image
 from PIL.JpegImagePlugin import get_sampling
 
-from encode_job import NO_WINDOW, MediaInfo, Progress
+from encode_job import NO_WINDOW, MediaInfo, Progress, lower_this_thread, priority_flags
 from translations import tr
 
 JPEG_EXTENSIONS = {".jpg", ".jpeg", ".jpe"}
@@ -371,7 +371,7 @@ def _encode_avif(original: bytes, quality: int) -> bytes:
     return result
 
 
-def _run_jpegtran(jpegtran: str, original: bytes, started: Callable[[subprocess.Popen], None]) -> bytes:
+def _run_jpegtran(jpegtran: str, original: bytes, started: Callable[[subprocess.Popen], None], low_priority: bool = False) -> bytes:
     try:
         proc = subprocess.Popen(
             [jpegtran, "-copy", "all", "-optimize", "-progressive"],
@@ -379,7 +379,7 @@ def _run_jpegtran(jpegtran: str, original: bytes, started: Callable[[subprocess.
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=_jpegtran_env(jpegtran),
-            creationflags=NO_WINDOW,
+            creationflags=NO_WINDOW | priority_flags(low_priority),
         )
     except OSError as exc:
         raise PhotoError(tr("Could not start jpegtran: {error}", error=exc)) from exc
@@ -460,13 +460,20 @@ def _encode_png(original: bytes) -> bytes:
 
 
 class PhotoJob:
-    """Compress one photo into partial. The same interface as encode_job.EncodeJob, for the GUI."""
+    """Compress one photo into partial. The same interface as encode_job.EncodeJob, for the GUI.
 
-    def __init__(self, source: Path, partial: Path, settings: PhotoSettings, jpegtran: str | None) -> None:
+    A photo takes seconds at most, so pausing waits for it to finish: set_paused does nothing. At low
+    priority, on Windows the app itself is lowered as well, as the photo is made inside it.
+    """
+
+    def __init__(
+        self, source: Path, partial: Path, settings: PhotoSettings, jpegtran: str | None, low_priority: bool = False
+    ) -> None:
         self.source = source
         self.partial = partial
         self.settings = settings
         self.jpegtran = jpegtran
+        self.low_priority = low_priority
         self.duration: float | None = None
         self.returncode: int | None = None
         self.cancelled = False
@@ -474,10 +481,18 @@ class PhotoJob:
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
 
+    def set_low_priority(self, low: bool) -> None:
+        self.low_priority = low  # for jpegtran, if it hasn't started yet
+
+    def set_paused(self, paused: bool) -> None:
+        pass
+
     def run(self, on_progress: Callable[[Progress], None]) -> int:
         if self.cancelled:
             self.returncode = -1
             return self.returncode
+        if self.low_priority:
+            lower_this_thread()  # Pillow's threads, and jpegtran, start from this one
         try:
             data = self._compress()
             if self.cancelled:
@@ -518,7 +533,7 @@ class PhotoJob:
         if settings.format == LOSSLESS:
             if not self.jpegtran:
                 raise PhotoError(tr("Lossless JPEG needs jpegtran, which this copy of the app doesn't have."))
-            result = _run_jpegtran(self.jpegtran, original, self._started)
+            result = _run_jpegtran(self.jpegtran, original, self._started, self.low_priority)
             if not self.cancelled:
                 _same_pixels(original, result)
             return result

@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -29,10 +30,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlencode
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QEvent,
     QFile,
     QLibraryInfo,
     QLocale,
@@ -93,6 +96,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QStyledItemDelegate,
+    QSystemTrayIcon,
     QTableView,
     QTextBrowser,
     QVBoxLayout,
@@ -106,7 +110,10 @@ import translations_el
 import update_install
 import update_signing
 import video_files
-from encode_job import NO_WINDOW, EncodeJob, MediaInfo, NvencSupport, Progress, detect_nvenc, probe
+import encode_job
+import samples
+from compress_mp4 import HardwareEncoder
+from encode_job import NO_WINDOW, EncodeJob, GpuEncoders, MediaInfo, Progress, detect_gpus, probe
 from photo_files import PhotoJob, PhotoSettings
 from translations import LANGUAGES, N_, ntr, number, percent, tr
 from update_check import Updates
@@ -136,6 +143,14 @@ QUALITY_LEVELS = [
     (N_("Near lossless"), 20, 23, 28, N_("Largest files. Hard to tell apart even up close.")),
 ]
 DEFAULT_QUALITY = 2
+# The same levels for Intel and AMD graphics cards, by HardwareEncoder.quality_kind: Intel's ICQ, and the
+# constant QP of AMD's, which gave an Intel card the same quality. Each was matched with VMAF to libx265's
+# level on a 1080p phone video. At the same quality, their files are bigger than libx265's and NVENC's:
+# at "Balanced", ICQ's by about 45% and 10% there, and the QP's by a quarter more.
+HW_QUALITY = {
+    "icq": (25, 23, 21, 19, 16),
+    "qp": (35, 32, 29, 27, 25),
+}
 
 # (label, JPEG quality, AVIF quality, hint), on the photos' own slider. JPEG's is adjusted to each
 # photo's own quality: see photo_files.jpeg_target_quality. Each level gives JPEG and AVIF about the
@@ -180,20 +195,61 @@ SPEED_LEVELS = [
     (N_("Thorough"), "slower", 0, "p7", "uhq", True, N_("A few percent smaller than Balanced with H.265, and slower.")),
 ]
 DEFAULT_SPEED = 1
+# The speed levels' settings for Intel and AMD cards, by api: Quick Sync's preset and AMF's quality.
+# Quick Sync's "medium" made files 3% bigger than "slower" at the same quality, 40% sooner.
+HW_PRESETS = {"qsv": ("medium", "slower", "veryslow"), "amf": ("balanced", "quality", "quality"), "vaapi": ("", "", "")}
 
 # (label, value of compress_mp4.py's --codec)
 CODECS = [
     ("H.265 (HEVC)", "hevc"),
     ("AV1", "av1"),
 ]
-ENCODER_LABELS = {"hevc_nvenc": N_("NVIDIA GPU · H.265"), "av1_nvenc": N_("NVIDIA GPU · AV1"), "libx265": N_("CPU · H.265")}
+ENCODER_LABELS = {
+    "hevc_nvenc": N_("NVIDIA GPU · H.265"),
+    "av1_nvenc": N_("NVIDIA GPU · AV1"),
+    "hevc_qsv": N_("Intel GPU · H.265"),
+    "hevc_amf": N_("AMD GPU · H.265"),
+    "hevc_vaapi": N_("GPU (VA-API) · H.265"),
+    "libx265": N_("CPU · H.265"),
+}
 
-# (label, value of compress_mp4.py's --gpu, tooltip)
+# (label, value of compress_mp4.py's --gpu, tooltip): the graphics cards each system can have
 ENCODER_MODES = [
-    (N_("Automatic: GPU when available"), "auto", N_("Uses the NVIDIA graphics card when there is one, and the CPU otherwise.")),
+    (
+        N_("Automatic: GPU when available"),
+        "auto",
+        N_("Uses the graphics card when there is one that can encode, NVIDIA's first, and the CPU otherwise."),
+    ),
     (N_("NVIDIA GPU (NVENC)"), "nvenc", N_("Always the NVIDIA graphics card: by far the fastest.")),
+    *(
+        [
+            (N_("Intel GPU (Quick Sync)"), "qsv", N_("Always the Intel graphics: fast, but files come out bigger than with an NVIDIA card or the CPU.")),
+            (N_("AMD GPU (AMF)"), "amf", N_("Always the AMD graphics card: fast, but files come out bigger than with an NVIDIA card or the CPU.")),
+        ]
+        if sys.platform == "win32"
+        else [
+            (
+                N_("Intel or AMD GPU (VA-API)"),
+                "vaapi",
+                N_("Always the Intel or AMD graphics card: fast, but files come out bigger than with an NVIDIA card or the CPU."),
+            ),
+        ]
+    ),
     (N_("CPU (x265)"), "off", N_("Works on any PC, but is many times slower than the graphics card.")),
 ]
+GPU_MODES = [value for _, value, _ in ENCODER_MODES if value not in ("auto", "off")]  # "nvenc", then the others
+GPU_FOUND = {
+    "nvenc": N_("NVIDIA GPU found, so encoding will be fast."),
+    "qsv": N_("Intel GPU found, so encoding will be fast."),
+    "amf": N_("AMD GPU found, so encoding will be fast."),
+    "vaapi": N_("Graphics card found (VA-API), so encoding will be fast."),
+}
+GPU_MISSING = {  # the encoder list's words for a card that isn't there
+    "nvenc": (N_("NVIDIA GPU (not available here)"), N_("No NVIDIA graphics card that can encode H.265 was found on this PC.")),
+    "qsv": (N_("Intel GPU (not available here)"), N_("No Intel graphics that can encode H.265 were found on this PC.")),
+    "amf": (N_("AMD GPU (not available here)"), N_("No AMD graphics card that can encode H.265 was found on this PC.")),
+    "vaapi": (N_("Intel or AMD GPU (not available here)"), N_("No graphics card that encodes H.265 through VA-API was found on this PC.")),
+}
 FORMATS = [
     ("MP4", "mp4"),
     ("MKV", "mkv"),
@@ -238,6 +294,28 @@ KEEP_AWAKE_TIP = N_(
     "Stops the computer from going to sleep until the queue is finished,\n"
     "so a big batch can run overnight, or for days. The screen can still turn off."
 )
+LOW_PRIORITY_TIP = N_(
+    "Compress at low priority: the programs you use get the processor first, so the computer\n"
+    "stays quick to respond. When nothing else needs it, compressing still goes at full speed."
+)
+PAUSE_TIP = N_("Hold the compressing where it is, to have the computer to yourself for a while.\nNothing is lost: Resume goes on from there.")
+RESUME_TIP = N_("Go on compressing from where it was paused.")
+ESTIMATE_TIP = N_(
+    "Compress a few seconds of some of the videos, and some of the photos, to see how much space\n"
+    "Start would save, and how long it would take. Nothing is saved, and the queue stays as it is."
+)
+PREVIEW_TIP = N_("Compress part of it with the settings as they are, and compare it with the original.")
+# (label, value, tooltip): what the computer does once the queue is finished, not kept for next time
+FINISH_CHOICES = [
+    (N_("Do nothing"), "nothing", N_("Leave the computer as it is.")),
+    (N_("Sleep"), "sleep", N_("Put the computer to sleep, after a minute in which you can cancel.")),
+    (N_("Shut down"), "shutdown", N_("Shut the computer down, after a minute in which you can cancel.")),
+]
+FINISH_TIP = N_(
+    "What the computer does once the queue is finished, unless you stop it first.\n"
+    "For this time only: afterwards, and each time the app opens, it's back to Do nothing."
+)
+POWER_DELAY = 60  # seconds to cancel in, before the computer goes to sleep or shuts down
 AUTO_CHECK_TIP = N_(
     "Once a day, ask GitHub which version is the newest, and show a button\n"
     "at the bottom of the window when there's a newer one. Nothing else is sent."
@@ -481,6 +559,7 @@ class QueueItem:
     status: Status = Status.WAITING
     progress: float | None = None
     speed: float | None = None
+    paused: bool = False  # held where it is, with its batch
     output: Path | None = None
     output_size: int | None = None
     writing: Path | None = None  # the unfinished file the current run writes to
@@ -542,7 +621,7 @@ class QueueItem:
 
 @dataclass(frozen=True)
 class JobSettings:
-    encoder: str  # "hevc_nvenc", "av1_nvenc" or "libx265"
+    encoder: str  # "hevc_nvenc", "av1_nvenc", an Intel or AMD card's (see hardware), or "libx265"
     crf: int  # also used when a video falls back from the GPU to the CPU
     cpu_preset: str
     nvenc_cq: int
@@ -560,6 +639,9 @@ class JobSettings:
     photo_format: str = "jpeg"  # what JPEGs become: "jpeg", "avif" or "lossless"
     jpeg_quality: int = 85
     avif_quality: int = 70
+    hardware: HardwareEncoder | None = None  # how the Intel or AMD card encodes, when encoder is its
+    hw_quality: int = 0  # its quality: see HW_QUALITY
+    hw_preset: str = ""  # its speed: see HW_PRESETS
 
     def photo_settings(self) -> PhotoSettings:
         return PhotoSettings(self.photo_format, self.jpeg_quality, self.avif_quality)
@@ -591,11 +673,55 @@ class JobSettings:
             self.nvenc_multipass,
             self.container,
             self.keep_surround,
+            self.hardware,
+            self.hw_quality,
+            self.hw_preset,
         )
 
     def destination(self, media: str = "video") -> tuple:
         """What decides where the compressed version of a "video", "jpeg" or "png" goes."""
         return (self.replace, self.extension(media), self.output_dir)
+
+    def estimated_alike(self) -> tuple:
+        """What decides how much an estimate says Start saves, and how long it takes: see samples."""
+        return (self.kinds, self.look("video"), self.look("jpeg"), self.look("png"), self.replace, self.skip_codecs)
+
+
+def video_command(
+    ffmpeg: str,
+    settings: JobSettings,
+    encoder: str,
+    source: Path,
+    output: Path,
+    start: float | None = None,
+    seconds: float | None = None,
+) -> list[str]:
+    """The ffmpeg command that compresses a video, or a sample of it, with these settings.
+
+    encoder is the settings' own, or libx265 for a video the graphics card couldn't encode.
+    """
+    return compress_mp4.build_ffmpeg_cmd(
+        ffmpeg_bin=ffmpeg,
+        input_path=source,
+        output_path=output,
+        overwrite=True,  # an unfinished file can only be left over from an earlier run
+        video_encoder=encoder,
+        cpu_preset=settings.cpu_preset,
+        crf=settings.crf,
+        nvenc_preset=settings.nvenc_preset,
+        nvenc_cq=settings.nvenc_cq,
+        audio_bitrate=AUDIO_BITRATE,
+        keep_surround=settings.keep_surround,
+        container=settings.container,
+        progress=True,
+        nvenc_tune=settings.nvenc_tune,
+        nvenc_multipass=settings.nvenc_multipass,
+        hardware=settings.hardware if encoder == settings.encoder else None,
+        hw_quality=settings.hw_quality,
+        hw_preset=settings.hw_preset,
+        start=start,
+        seconds=seconds,
+    )
 
 
 # ---------------------------------------------------------------- helpers
@@ -728,7 +854,74 @@ class SleepBlocker:
                 inhibitor.kill()
 
 
+def power_actions_available() -> bool:
+    """Whether the app can put the computer to sleep and shut it down: on Linux, through systemd."""
+    return sys.platform == "win32" or shutil.which("systemctl") is not None
+
+
+def _windows_sleep() -> str:
+    """Put Windows to sleep, as its Start menu does. Returns why it didn't, or ""."""
+    from ctypes import wintypes
+
+    class LUID(ctypes.Structure):
+        _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+    class Privilege(ctypes.Structure):  # TOKEN_PRIVILEGES with room for one
+        _fields_ = [("PrivilegeCount", wintypes.DWORD), ("Luid", LUID), ("Attributes", wintypes.DWORD)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    powrprof = ctypes.WinDLL("powrprof", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    advapi32.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    advapi32.LookupPrivilegeValueW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.POINTER(LUID))
+    advapi32.AdjustTokenPrivileges.argtypes = (
+        wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(Privilege), wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p
+    )
+    powrprof.SetSuspendState.argtypes = (wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN)
+    powrprof.SetSuspendState.restype = wintypes.BOOLEAN
+
+    # Users have the right to shut down and sleep, but it's off until a program turns it on.
+    token_adjust_privileges, token_query, se_privilege_enabled = 0x20, 0x8, 0x2
+    token = wintypes.HANDLE()
+    if advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), token_adjust_privileges | token_query, ctypes.byref(token)):
+        try:
+            luid = LUID()
+            if advapi32.LookupPrivilegeValueW(None, "SeShutdownPrivilege", ctypes.byref(luid)):
+                privilege = Privilege(1, luid, se_privilege_enabled)
+                advapi32.AdjustTokenPrivileges(token, False, ctypes.byref(privilege), 0, None, None)
+        finally:
+            kernel32.CloseHandle(token)
+    if powrprof.SetSuspendState(False, False, False):  # sleep, not hibernate; let programs object
+        return ""
+    return ctypes.FormatError(ctypes.get_last_error())
+
+
+def power_down(action: str) -> str:
+    """Put the computer to sleep ("sleep"), or shut it down ("shutdown"). Returns why it didn't, or "".
+
+    Sleeping returns once the computer wakes up again, so call this off the GUI thread.
+    """
+    try:
+        if sys.platform == "win32":
+            if action == "sleep":
+                return _windows_sleep()
+            result = subprocess.run(["shutdown", "/s", "/t", "0"], capture_output=True, text=True, creationflags=NO_WINDOW)
+        else:
+            tool = shutil.which("systemctl")
+            if tool is None:
+                return tr("Needs systemctl, which this computer doesn't have.")
+            command = [tool, "suspend" if action == "sleep" else "poweroff"]
+            result = subprocess.run(command, capture_output=True, text=True, env=host_environment(), timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return str(exc)
+    return "" if result.returncode == 0 else (result.stderr or result.stdout).strip() or str(result.returncode)
+
+
 def progress_label(item: QueueItem) -> str:
+    if item.paused:
+        return tr("Paused · {percent}", percent=percent(item.progress)) if item.progress is not None else tr("Paused")
     if item.progress is None:
         return tr("Encoding…")
     text = percent(item.progress)
@@ -1049,6 +1242,7 @@ QPushButton {{
 }}
 QPushButton:hover {{ background: {t.raised_hover}; border-color: {t.border_hover}; }}
 QPushButton:pressed {{ background: {t.raised_pressed}; }}
+QPushButton:checked {{ background: {tint(t.accent, 0.18)}; border-color: {t.accent}; }}
 QPushButton:disabled {{ color: {t.disabled}; background: {t.disabled_bg}; border-color: {t.disabled_border}; }}
 QPushButton#primary {{
     background: {t.accent}; border: none; color: white; font-size: 11pt; font-weight: 600;
@@ -1357,10 +1551,11 @@ class Bridge(QObject):
     """Carries results from worker threads back to the GUI thread."""
 
     probed = Signal(object, object)  # QueueItem, MediaInfo
-    gpu_checked = Signal(object)  # NvencSupport
+    gpu_checked = Signal(object)  # GpuEncoders
     jpegtran_checked = Signal(object)  # its path, or None when there's no working jpegtran
     found = Signal(object)  # list of (path, folder added, size)
     scan_finished = Signal(object)  # the folder
+    power_failed = Signal(str, str)  # "sleep" or "shutdown", and why it didn't happen
 
 
 @dataclass
@@ -1499,6 +1694,294 @@ def scan_folder(folder: Path, found, stop: threading.Event) -> None:
             batch, last_sent = [], time.monotonic()
     if batch:
         found(batch)
+
+
+def remove_folder(folder: Path) -> None:
+    """Delete a folder of the app's own temporary files, as far as it can: a player may still hold one open."""
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def encode_sample(
+    ffmpeg: str,
+    settings: JobSettings,
+    encoder: str,
+    source: Path,
+    output: Path,
+    start: float,
+    seconds: float | None,
+    length: float | None,
+    low_priority: bool,
+    started: Callable[[EncodeJob], None],
+    on_progress: Callable[[Progress], None] | None = None,
+) -> tuple[EncodeJob, str]:
+    """Compress a sample of a video; if the graphics card can't, on the CPU. Gives the job, and the encoder used.
+
+    started is called with each job as it starts, so it can be cancelled.
+    """
+    while True:
+        job = EncodeJob(
+            video_command(ffmpeg, settings, encoder, source, output, start or None, seconds), seconds or length, low_priority
+        )
+        started(job)
+        job.run(on_progress or (lambda _: None))
+        if job.returncode == 0 or job.cancelled or encoder not in compress_mp4.GPU_ENCODERS:
+            return job, encoder
+        encoder = "libx265"
+
+
+@dataclass
+class PreviewResult:
+    """What the preview found: pairs of the same picture, before and after, and the sizes."""
+
+    pairs: list[tuple[QImage, QImage]] = field(default_factory=list)  # original, compressed
+    before: int = 0  # the original's size
+    after: int | None = None  # the compressed size: worked out for the whole video from its part
+    encoder: str = ""  # an ENCODER_LABELS key, or PHOTO_ENCODER_LABELS'
+    sample: Path | None = None  # a video's compressed part, to play
+    start: float = 0.0  # where in the video that part starts
+    seconds: float | None = None  # how long it is
+    note: str = ""  # why Start would leave it as it is, if it would
+    error: str = ""
+
+
+def qimage_of(width: int, height: int, pixels: bytes) -> QImage:
+    return QImage(pixels, width, height, 3 * width, QImage.Format.Format_RGB888).copy()  # its own copy of the bytes
+
+
+class PreviewThread(QThread):
+    """Compresses part of a video, or a whole photo, with the settings as they are, for PreviewDialog."""
+
+    progressed = Signal(object)  # the share done, or None while it isn't known
+
+    def __init__(
+        self, ffmpeg: str, jpegtran: str | None, item: QueueItem, settings: JobSettings, folder: Path, low_priority: bool
+    ) -> None:
+        super().__init__()
+        self.result = PreviewResult()
+        self._ffmpeg, self._jpegtran, self._item = ffmpeg, jpegtran, item
+        self._settings, self._folder, self._low_priority = settings, folder, low_priority
+        self._job: EncodeJob | PhotoJob | None = None
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+        if self._job is not None:
+            self._job.cancel()
+
+    def _started(self, job) -> None:
+        self._job = job
+        if self._cancelled:
+            job.cancel()
+
+    def run(self) -> None:
+        try:
+            self.result = self._video() if self._item.kind == "video" else self._photo()
+        except (OSError, ValueError, MemoryError, subprocess.SubprocessError) as exc:
+            self.result = PreviewResult(before=self._item.size, error=str(exc))
+
+    def _video(self) -> PreviewResult:
+        item, settings = self._item, self._settings
+        info = item.info or probe(self._ffmpeg, item.path)
+        result = PreviewResult(before=item.size)
+        if info.codec in settings.skip_codecs:
+            codec = COMPACT_CODECS[info.codec]
+            result.note = tr("Start skips this video, as it's already in {codec}. This is what it would be like anyway.", codec=codec)
+        start, seconds = samples.sample_window(info.duration, samples.PREVIEW_SECONDS)
+        sample = self._folder / f"part.{settings.container}"
+        job, encoder = encode_sample(
+            self._ffmpeg,
+            settings,
+            "libx265" if item.cpu_only else settings.encoder,
+            item.path,
+            sample,
+            start,
+            seconds,
+            info.duration,
+            self._low_priority,
+            self._started,
+            lambda progress: self.progressed.emit(progress.fraction),
+        )
+        if job.cancelled:
+            return result
+        if job.returncode != 0:
+            result.error = job.error_text or tr("ffmpeg stopped with exit code {code}", code=job.returncode)
+            return result
+        result.encoder, result.sample, result.start = encoder, sample, start
+        result.seconds = seconds or info.duration
+        part = sample.stat().st_size
+        result.after = round(part * info.duration / result.seconds) if info.duration and result.seconds else part
+        if settings.replace and result.after > item.size * (1 - video_files.MIN_SAVING):
+            result.note = tr("Replacing would keep this original: compressing it wouldn't save enough space.")
+        self.progressed.emit(None)  # the frames, which take a moment
+        for original, compressed in samples.matching_frames(self._ffmpeg, item.path, start, seconds, sample, self._folder):
+            pair = QImage(str(original)), QImage(str(compressed))
+            if not pair[0].isNull() and not pair[1].isNull():
+                result.pairs.append(pair)
+        if not result.pairs:
+            result.error = tr("The frames to compare couldn't be read.")
+        return result
+
+    def _photo(self) -> PreviewResult:
+        item, settings = self._item, self._settings
+        result = PreviewResult(before=item.size)
+        unsuitable = photo_files.unsuitable(item.path, settings.photo_format)
+        if unsuitable is not None:
+            result.note = unsuitable.note
+            return result
+        output = self._folder / f"photo.{settings.extension(item.media)}"
+        job = PhotoJob(item.path, output, settings.photo_settings(), self._jpegtran, self._low_priority)
+        self._started(job)
+        job.run(lambda _: None)
+        if job.cancelled:
+            return result
+        if job.returncode != 0:
+            result.error = job.error_text
+            return result
+        result.encoder = "png" if item.media == "png" else settings.photo_format
+        result.after = output.stat().st_size
+        if settings.replace and result.after > item.size * (1 - settings.min_saving(item.media)):
+            result.note = tr("Replacing would keep this original: compressing it wouldn't save enough space.")
+        result.pairs.append((qimage_of(*samples.photo_pixels(item.path)), qimage_of(*samples.photo_pixels(output))))
+        return result
+
+
+@dataclass(frozen=True)
+class EstimateFile:
+    """A file for the estimate to stand for: what it needs of a QueueItem, which only the GUI thread changes."""
+
+    path: Path
+    kind: str
+    media: str
+    size: int
+    info: MediaInfo | None
+    cpu_only: bool
+
+    @classmethod
+    def of(cls, item: QueueItem) -> EstimateFile:
+        return cls(item.path, item.kind, item.media, item.size, item.info, item.cpu_only)
+
+
+class EstimateThread(QThread):
+    """Tries the settings on a few of the files, to tell how much space Start saves and how long it takes."""
+
+    progressed = Signal(int, int)  # files tried, of how many
+
+    def __init__(
+        self,
+        ffmpeg: str,
+        jpegtran: str | None,
+        files: list[EstimateFile],
+        settings: JobSettings,
+        folder: Path,
+        low_priority: bool,
+    ) -> None:
+        super().__init__()
+        self.settings = settings
+        self.folder = folder  # for the samples, which are deleted as they're measured
+        self.estimate: samples.Estimate | None = None
+        self._ffmpeg, self._jpegtran, self._files = ffmpeg, jpegtran, files
+        self._low_priority = low_priority
+        self._job: EncodeJob | PhotoJob | None = None
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+        if self._job is not None:
+            self._job.cancel()
+
+    def _started(self, job) -> None:
+        self._job = job
+        if self.cancelled:
+            job.cancel()
+
+    def run(self) -> None:
+        settings = self.settings
+        files = []
+        for file in self._files:  # videos only probed since they were added, or not yet
+            if file.kind == "video" and file.info is None:
+                file = replace(file, info=probe(self._ffmpeg, file.path))
+            if file.kind != "video" or file.info.codec not in settings.skip_codecs:
+                files.append(file)
+        kinds = [
+            ("video", samples.groups([f for f in files if f.kind == "video"], samples.ESTIMATE_VIDEOS, lambda f: f.size), self._video),
+            ("photo", samples.groups([f for f in files if f.kind == "photo"], samples.ESTIMATE_PHOTOS, lambda f: f.size), self._photo),
+        ]
+        total, done = sum(len(grouped) for _, grouped, _ in kinds), 0
+        estimate = samples.Estimate()
+        self.progressed.emit(0, total)
+        for kind, grouped, attempt in kinds:
+            tried = []
+            for one, group in grouped:
+                if self.cancelled:
+                    return
+                try:
+                    result = attempt(one)
+                except (OSError, ValueError, MemoryError, subprocess.SubprocessError):
+                    result = None
+                done += 1
+                self.progressed.emit(done, total)
+                if result is not None:
+                    tried.append((result, [(f.size, f.info.duration if f.info else None) for f in group]))
+            rates = samples.rates_from(tried)
+            if rates is not None:
+                estimate.rates[kind] = rates
+                estimate.tried[kind] = len(tried)
+        if not self.cancelled:
+            self.estimate = estimate
+
+    def _video(self, file: EstimateFile) -> samples.Tried | None:
+        settings, info = self.settings, file.info
+        if info is None or not info.duration:
+            return None
+        start, seconds = samples.sample_window(info.duration, samples.ESTIMATE_SECONDS)
+        output = self.folder / f"sample.{settings.container}"
+        began = time.monotonic()
+        job, _ = encode_sample(
+            self._ffmpeg,
+            settings,
+            "libx265" if file.cpu_only else settings.encoder,
+            file.path,
+            output,
+            start,
+            seconds,
+            info.duration,
+            self._low_priority,
+            self._started,
+        )
+        took = time.monotonic() - began
+        try:
+            if job.returncode != 0 or job.cancelled:
+                return None
+            part = seconds or info.duration
+            speed = job.speed or part / max(took, 0.01)
+            after = round(output.stat().st_size * info.duration / part)
+        finally:
+            remove_quietly(output)
+        # Starting ffmpeg and seeking take as long for each file, however long it is.
+        overhead = max(0.0, took - part / speed)
+        if settings.replace and after > file.size * (1 - video_files.MIN_SAVING):
+            after = file.size  # the original would be kept
+        return samples.Tried(file.size, after, info.duration / speed + overhead, info.duration)
+
+    def _photo(self, file: EstimateFile) -> samples.Tried | None:
+        settings = self.settings
+        if photo_files.unsuitable(file.path, settings.photo_format) is not None:
+            return samples.Tried(file.size, file.size, 0.0)  # left alone
+        output = self.folder / f"sample.{settings.extension(file.media)}"
+        job = PhotoJob(file.path, output, settings.photo_settings(), self._jpegtran, self._low_priority)
+        self._started(job)
+        began = time.monotonic()
+        job.run(lambda _: None)
+        took = time.monotonic() - began
+        try:
+            if job.returncode != 0:
+                return None
+            after = output.stat().st_size
+        finally:
+            remove_quietly(output)
+        if settings.replace and after > file.size * (1 - settings.min_saving(file.media)):
+            after = file.size
+        return samples.Tried(file.size, after, took)
 
 
 # ---------------------------------------------------------------- widgets
@@ -1755,6 +2238,313 @@ class AboutDialog(QDialog):
         QDesktopServices.openUrl(url)
 
 
+# ---------------------------------------------------------------- preview
+
+
+class CompareView(QWidget):
+    """The same picture twice, one over the other: the original left of a line, the compressed one right
+    of it. Drag the line, or click, to move it. At actual size, a pixel of the picture is a pixel of the
+    screen, and the view scrolls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.original: QImage | None = None
+        self.compressed: QImage | None = None
+        self.split = 0.5  # where the line is, across the picture
+        self.actual_size = False
+        self.setCursor(Qt.CursorShape.SplitHCursor)
+        self.setMinimumSize(480, 300)
+
+    def set_images(self, original: QImage, compressed: QImage) -> None:
+        self.original, self.compressed = original, compressed
+        self._fit()
+        self.update()
+
+    def set_actual_size(self, on: bool) -> None:
+        self.actual_size = on
+        self._fit()
+        self.update()
+
+    def _fit(self) -> None:
+        if self.actual_size and self.original is not None:
+            ratio = self.devicePixelRatioF() or 1.0
+            self.setFixedSize(round(self.original.width() / ratio), round(self.original.height() / ratio))
+        else:
+            self.setMinimumSize(480, 300)
+            self.setMaximumSize(16777215, 16777215)  # QWIDGETSIZE_MAX
+
+    def _target(self) -> QRectF:
+        """Where the picture goes: the whole view at actual size, or as big as fits, in the middle."""
+        area = QRectF(self.rect())
+        if self.original is None or self.actual_size:
+            return area
+        scale = min(area.width() / self.original.width(), area.height() / self.original.height())
+        width, height = self.original.width() * scale, self.original.height() * scale
+        return QRectF(area.center().x() - width / 2, area.center().y() - height / 2, width, height)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(theme().bg))
+        if self.original is None or self.compressed is None:
+            return
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, not self.actual_size)
+        target = self._target()
+        x = target.left() + target.width() * self.split
+        source = QRectF(self.original.rect())
+        painter.save()
+        painter.setClipRect(QRectF(target.left(), target.top(), x - target.left(), target.height()))
+        painter.drawImage(target, self.original, source)
+        painter.setClipRect(QRectF(x, target.top(), target.right() - x, target.height()))
+        painter.drawImage(target, self.compressed, QRectF(self.compressed.rect()))
+        painter.restore()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("white"), 2))
+        painter.drawLine(QPointF(x, target.top()), QPointF(x, target.bottom()))
+        middle = QPointF(x, target.center().y())  # a handle, so the line looks like it can be dragged
+        painter.setBrush(QColor(theme().accent))
+        painter.drawEllipse(middle, 11, 11)
+        painter.setPen(QPen(QColor("white"), 2))
+        for direction in (-1, 1):
+            painter.drawPolyline(
+                QPolygonF([middle + QPointF(direction * 3, -4), middle + QPointF(direction * 7, 0), middle + QPointF(direction * 3, 4)])
+            )
+
+    def _move_line(self, event) -> None:
+        target = self._target()
+        if target.width() > 0:
+            self.split = min(max((event.position().x() - target.left()) / target.width(), 0.0), 1.0)
+            self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._move_line(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self._move_line(event)
+
+
+class PreviewDialog(QDialog):
+    """Compresses part of a video, or a whole photo, with the settings as they are, and shows it beside the original."""
+
+    def __init__(
+        self, ffmpeg: str, jpegtran: str | None, item: QueueItem, settings: JobSettings, low_priority: bool, parent: QWidget
+    ) -> None:
+        super().__init__(parent)
+        self.item = item
+        self.result: PreviewResult | None = None
+        self.folder = Path(tempfile.mkdtemp(prefix="premo-preview-"))
+        self.setWindowTitle(tr("Preview: {name}", name=item.path.name))
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self.resize(min(1100, screen.width() - 80), min(760, screen.height() - 80))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+
+        self.title = QLabel(objectName="cardTitle")
+        layout.addWidget(self.title)
+        names = QHBoxLayout()
+        self.left_label = QLabel(objectName="fieldLabel")
+        self.right_label = QLabel(objectName="fieldLabel")
+        names.addWidget(self.left_label)
+        names.addStretch()
+        names.addWidget(self.right_label)
+        layout.addLayout(names)
+
+        self.view = CompareView()
+        self.scroll = QScrollArea()
+        self.scroll.setWidget(self.view)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.waiting = QWidget()  # what shows until there's something to compare
+        waiting = QVBoxLayout(self.waiting)
+        waiting.addStretch()
+        self.status = QLabel(objectName="hint", alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.progress.setRange(0, 0)
+        waiting.addWidget(self.status)
+        waiting.addWidget(self.progress)
+        waiting.addStretch()
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.waiting)
+        self.stack.addWidget(self.scroll)
+        layout.addWidget(self.stack, 1)
+
+        controls = QHBoxLayout()
+        self.frame_buttons: list[QPushButton] = []
+        for n in range(len(samples.PREVIEW_FRAMES)):
+            button = QPushButton(tr("Frame {number}", number=n + 1))
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _=False, n=n: self._show_pair(n))
+            button.hide()
+            controls.addWidget(button)
+            self.frame_buttons.append(button)
+        self.chk_actual = QCheckBox(tr("Actual size"))
+        self.chk_actual.setToolTip(tr("Show a pixel of the picture as a pixel of the screen, to see the finest detail."))
+        self.chk_actual.toggled.connect(self._set_actual_size)
+        self.chk_actual.setEnabled(False)
+        controls.addWidget(self.chk_actual)
+        controls.addStretch()
+        layout.addLayout(controls)
+        self.info = QLabel(objectName="hint", wordWrap=True)
+        self.info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.info)
+
+        buttons = QHBoxLayout()
+        video = item.kind == "video"
+        self.btn_original = QPushButton(tr("Play original") if video else tr("Open original"))
+        self.btn_original.clicked.connect(lambda: open_file(item.path))
+        self.btn_part = QPushButton(tr("Play compressed part"))
+        self.btn_part.setToolTip(tr("The part that was compressed, in your video player. Its sound is compressed as Start would."))
+        self.btn_part.clicked.connect(lambda: self.result and self.result.sample and open_file(self.result.sample))
+        self.btn_part.setVisible(video)
+        self.btn_part.setEnabled(False)
+        buttons.addWidget(self.btn_original)
+        buttons.addWidget(self.btn_part)
+        buttons.addStretch()
+        close = QPushButton(tr("Close"))
+        close.setDefault(True)
+        close.clicked.connect(self.reject)
+        buttons.addWidget(close)
+        for button in (self.btn_original, self.btn_part, close):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addLayout(buttons)
+
+        self.title.setText(item.label)
+        self.status.setText(
+            tr("Compressing {seconds} seconds of the video with the settings as they are…", seconds=number(samples.PREVIEW_SECONDS))
+            if video
+            else tr("Compressing the photo with the settings as they are…")
+        )
+        self.thread = PreviewThread(ffmpeg, jpegtran, item, settings, self.folder, low_priority)
+        self.thread.progressed.connect(self._on_progress)
+        self.thread.finished.connect(self._on_finished)
+        self.thread.start()
+
+    def _on_progress(self, fraction: float | None) -> None:
+        if fraction is None:
+            self.progress.setRange(0, 0)
+            self.status.setText(tr("Finding the same frames in the original and the compressed part…"))
+        else:
+            self.progress.setRange(0, 1000)
+            self.progress.setValue(round(fraction * 1000))
+
+    def _on_finished(self) -> None:
+        result = self.result = self.thread.result
+        if result.error or not result.pairs:
+            self.progress.hide()
+            message = result.note or tr("The preview couldn't be made.")
+            if result.error:
+                message += f"\n\n{result.error}"
+            self.status.setText(message)
+            return
+        self.stack.setCurrentWidget(self.scroll)
+        self.chk_actual.setEnabled(True)
+        self.btn_part.setEnabled(result.sample is not None)
+        for button, _ in zip(self.frame_buttons, result.pairs):
+            button.setVisible(len(result.pairs) > 1)
+        self._show_pair(len(result.pairs) // 2)
+        labels = {**ENCODER_LABELS, **PHOTO_ENCODER_LABELS}
+        made_with = tr(labels.get(result.encoder, result.encoder))
+        self.left_label.setText(tr("Original · {size}", size=human_size(result.before)))
+        lines = []
+        if result.after is not None:
+            change = percent((result.after - result.before) / result.before, signed=True) if result.before else ""
+            self.right_label.setText(tr("Compressed · {size} ({change})", size=human_size(result.after), change=change))
+            if self.item.kind == "video" and result.seconds:
+                lines.append(
+                    tr(
+                        "{seconds} seconds from {start} on, compressed on {encoder}. The whole video would come to "
+                        "about {size}, against {original} now.",
+                        seconds=number(result.seconds),
+                        start=human_duration(result.start),
+                        encoder=made_with,
+                        size=human_size(result.after),
+                        original=human_size(result.before),
+                    )
+                )
+            else:
+                lines.append(tr("Compressed as {format}.", format=made_with))
+        if result.note:
+            lines.append(result.note)
+        lines.append(tr("Drag the line to compare the two. Nothing is saved: Start compresses for real."))
+        self.info.setText(" ".join(lines))
+
+    def _show_pair(self, n: int) -> None:
+        if self.result is None or not self.result.pairs:
+            return
+        for i, button in enumerate(self.frame_buttons):
+            button.setChecked(i == n)
+        self.view.set_images(*self.result.pairs[n])
+
+    def _set_actual_size(self, on: bool) -> None:
+        self.scroll.setWidgetResizable(not on)
+        self.view.set_actual_size(on)
+
+    def done(self, result: int) -> None:  # Close, Esc, or the window's close button
+        self.thread.cancel()
+        self.thread.wait(15000)
+        remove_folder(self.folder)
+        super().done(result)
+
+
+class PowerCountdown(QDialog):
+    """Says the computer is about to sleep or shut down, counting down, with a way out."""
+
+    def __init__(self, action: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.action = action
+        self.remaining = POWER_DELAY
+        self.setWindowTitle(APP_NAME)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setSpacing(12)
+        self.text = QLabel(wordWrap=True)
+        self.text.setMinimumWidth(380)
+        layout.addWidget(self.text)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        now = QPushButton(tr("Sleep now") if action == "sleep" else tr("Shut down now"))
+        now.clicked.connect(self.accept)
+        cancel = QPushButton(tr("Cancel"))
+        cancel.setDefault(True)  # a key pressed by chance never shuts the computer down
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(now)
+        buttons.addWidget(cancel)
+        layout.addLayout(buttons)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(1000)
+        self._show()
+
+    def _show(self) -> None:
+        if self.action == "sleep":
+            text = ntr(
+                "The queue is finished. The computer goes to sleep in {n} second.",
+                "The queue is finished. The computer goes to sleep in {n} seconds.",
+                self.remaining,
+            )
+        else:
+            text = ntr(
+                "The queue is finished. The computer shuts down in {n} second.",
+                "The queue is finished. The computer shuts down in {n} seconds.",
+                self.remaining,
+            )
+        self.text.setText(text)
+
+    def _tick(self) -> None:
+        self.remaining -= 1
+        if self.remaining <= 0:
+            self.timer.stop()
+            self.accept()
+        else:
+            self._show()
+
+
 # ---------------------------------------------------------------- updating
 
 
@@ -2003,6 +2793,7 @@ class MainWindow(QMainWindow):
         self.bridge.jpegtran_checked.connect(self._on_jpegtran_checked)
         self.bridge.found.connect(self._on_found_in_folder)
         self.bridge.scan_finished.connect(self._on_scan_finished)
+        self.bridge.power_failed.connect(self._on_power_failed)
         self.pool = ThreadPoolExecutor(max_workers=3)
         # Folders are searched one at a time, apart from the probes, so a search never waits behind them.
         self.scanner = ThreadPoolExecutor(max_workers=1)
@@ -2020,11 +2811,20 @@ class MainWindow(QMainWindow):
         self.update_dialog: UpdateDialog | None = None
         self.restart_command: list[str] | None = None  # started once the window has closed, to finish an update
 
-        self.nvenc: NvencSupport | None = None  # None until the start-up check reports
+        self.gpus: GpuEncoders | None = None  # None until the start-up check reports
         self.jpegtran: str | None = None  # for lossless JPEGs: see _on_jpegtran_checked
         self.jpegtran_checked = False
         self.running = False
         self.stop_requested = False
+        self.paused = False
+        self.paused_since = 0.0
+        self.paused_for = 0.0  # seconds the batch has spent paused, which aren't compressing time
+        self.finish_action = "nothing"  # one of FINISH_CHOICES' values
+        self.estimate_thread: EstimateThread | None = None  # the one running for the settings as they are
+        self.estimate_threads: list[EstimateThread] = []  # every one not finished yet, cancelled ones too
+        self.estimate_progress: tuple[int, int] = (0, 0)  # files tried, of how many
+        self.estimate: tuple[tuple, samples.Estimate] | None = None  # by JobSettings.estimated_alike
+        self.tray: QSystemTrayIcon | None = None  # only while it says the queue is finished
         self.showing_summary = False
         self.thread: EncodeThread | None = None
         self.current: QueueItem | None = None
@@ -2053,7 +2853,7 @@ class MainWindow(QMainWindow):
         self.updates.found_at_start.connect(self._offer_update)
         self._show_update_notice()
 
-        self.pool.submit(lambda: self.bridge.gpu_checked.emit(detect_nvenc(self.ffmpeg)))
+        self.pool.submit(lambda: self.bridge.gpu_checked.emit(detect_gpus(self.ffmpeg)))
         self.pool.submit(lambda: self.bridge.jpegtran_checked.emit(working_jpegtran()))
         if initial_paths:
             self.add_paths(initial_paths)
@@ -2362,27 +3162,83 @@ class MainWindow(QMainWindow):
         self.overall.setRange(0, 1000)
         self.overall.setTextVisible(False)
         self.overall.setFixedHeight(8)
-        # Outside the settings, so it can be changed while a batch runs.
+        # Outside the settings, so they can be changed while a batch runs.
         self.chk_awake = QCheckBox(tr("Keep the computer awake"))
         self.chk_awake.setToolTip(tr(KEEP_AWAKE_TIP))
         self.chk_awake.toggled.connect(self._update_sleep_blocker)
         if not SleepBlocker.available():
             self.chk_awake.setEnabled(False)
             self.chk_awake.setToolTip(tr("Needs systemd-inhibit, which this computer doesn't have."))
+        self.chk_low_priority = QCheckBox(tr("Let other programs go first"))
+        self.chk_low_priority.setToolTip(tr(LOW_PRIORITY_TIP))
+        self.chk_low_priority.toggled.connect(self._update_priority)
+        self.btn_finish = QPushButton(objectName="footerButton")
+        self.btn_finish.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_finish.setToolTip(tr(FINISH_TIP))
+        menu = QMenu(self.btn_finish)
+        menu.setToolTipsVisible(True)
+        choices = QActionGroup(menu)
+        self.finish_actions: dict[str, QAction] = {}
+        for label, value, tip in FINISH_CHOICES:
+            action = menu.addAction(tr(label))
+            action.setCheckable(True)
+            action.setToolTip(tr(tip))
+            action.triggered.connect(lambda _=False, value=value: self._choose_finish(value))
+            if value != "nothing" and not power_actions_available():
+                action.setEnabled(False)
+                action.setToolTip(tr("Needs systemctl, which this computer doesn't have."))
+            choices.addAction(action)
+            self.finish_actions[value] = action
+        self.btn_finish.setMenu(menu)
+        self._choose_finish("nothing")
+        options = QVBoxLayout()
+        options.setSpacing(2)
+        options.addWidget(self.chk_awake)
+        options.addWidget(self.chk_low_priority)
+        finish_row = QHBoxLayout()
+        finish_row.setContentsMargins(0, 0, 0, 0)
+        finish_row.addWidget(self.btn_finish)
+        finish_row.addStretch()
+        options.addLayout(finish_row)
+
         self.btn_open = QPushButton(tr("Open output folder"))
         self.btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open.clicked.connect(self._open_output_folder)
+        self.btn_estimate = QPushButton(tr("Estimate"))
+        self.btn_estimate.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_estimate.clicked.connect(self._toggle_estimate)
+        self.btn_pause = QPushButton(tr("Pause"))
+        self.btn_pause.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_pause.clicked.connect(self._toggle_pause)
+        self.btn_pause.hide()
         self.btn_start = QPushButton(tr("Start"), objectName="primary")
         self.btn_start.setMinimumWidth(150)
         self.btn_start.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_start.clicked.connect(self._toggle_start)
+        side = QHBoxLayout()  # Estimate while nothing runs, Pause while a batch does
+        side.setSpacing(0)
+        side.addWidget(self.btn_estimate)
+        side.addWidget(self.btn_pause)
+        widest = 0  # one width for all their words, so nothing moves as they change
+        for button, text in (
+            (self.btn_estimate, tr("Estimate")),
+            (self.btn_estimate, tr("Cancel")),
+            (self.btn_pause, tr("Pause")),
+            (self.btn_pause, tr("Resume")),
+        ):
+            button.ensurePolished()
+            button.setText(text)
+            widest = max(widest, button.sizeHint().width())
+        for button in (self.btn_estimate, self.btn_pause):
+            button.setMinimumWidth(widest)
 
         grid.addWidget(self.status_title, 0, 0)
         grid.addWidget(self.status_detail, 1, 0)
         grid.addWidget(self.overall, 2, 0)
-        grid.addWidget(self.chk_awake, 0, 1, 3, 1, Qt.AlignmentFlag.AlignVCenter)
+        grid.addLayout(options, 0, 1, 3, 1, Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(self.btn_open, 0, 2, 3, 1, Qt.AlignmentFlag.AlignVCenter)
-        grid.addWidget(self.btn_start, 0, 3, 3, 1, Qt.AlignmentFlag.AlignVCenter)
+        grid.addLayout(side, 0, 3, 3, 1, Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(self.btn_start, 0, 4, 3, 1, Qt.AlignmentFlag.AlignVCenter)
         grid.setColumnStretch(0, 1)
         return bar
 
@@ -2463,6 +3319,13 @@ class MainWindow(QMainWindow):
         self.theme_actions[choice].setChecked(True)
         label = next(label for label, value, *_ in THEME_CHOICES if value == choice)
         self.btn_theme.setText(tr("Theme: {theme}", theme=tr(label)))
+
+    def _choose_finish(self, choice: str) -> None:
+        """What the computer does once the queue is finished: for this time only, so it's never a surprise."""
+        self.finish_action = choice
+        self.finish_actions[choice].setChecked(True)
+        label = next(label for label, value, _ in FINISH_CHOICES if value == choice)
+        self.btn_finish.setText(tr("When finished: {action}", action=tr(label)))
 
     def _show_theme(self) -> None:
         """Redo what keeps the colors it was drawn with: the About link, and the queue's status colors."""
@@ -2602,6 +3465,7 @@ class MainWindow(QMainWindow):
         self.chk_skip_compact.setChecked(s.value("skip_compact", True, type=bool))
         self.chk_surround.setChecked(s.value("keep_surround", False, type=bool))
         self.chk_awake.setChecked(self.chk_awake.isEnabled() and s.value("keep_awake", True, type=bool))
+        self.chk_low_priority.setChecked(s.value("low_priority", True, type=bool))
         theme = str(s.value("theme", "system"))
         self._choose_theme(theme if theme in THEME_SCHEMES else "system")
         language = str(s.value("language", translations.SYSTEM))
@@ -2636,14 +3500,19 @@ class MainWindow(QMainWindow):
         s.setValue("keep_surround", self.chk_surround.isChecked())
         if self.chk_awake.isEnabled():
             s.setValue("keep_awake", self.chk_awake.isChecked())
+        s.setValue("low_priority", self.chk_low_priority.isChecked())
         s.setValue("theme", self.theme_choice)
         s.setValue("geometry", self.saveGeometry())
 
     def _update_quality_label(self) -> None:
-        label, crf, hevc_cq, av1_cq, hint = QUALITY_LEVELS[self.quality_slider.value()]
+        level = self.quality_slider.value()
+        label, crf, hevc_cq, av1_cq, hint = QUALITY_LEVELS[level]
         self.quality_value.setText(tr(label))
         self.quality_hint.setText(tr(hint))
-        self.quality_slider.setToolTip(f"x265 CRF {crf}  ·  NVENC CQ {hevc_cq} (H.265), {av1_cq} (AV1)")
+        self.quality_slider.setToolTip(
+            f"x265 CRF {crf}  ·  NVENC CQ {hevc_cq} (H.265), {av1_cq} (AV1)\n"
+            f"Intel ICQ {HW_QUALITY['icq'][level]}  ·  AMD QP {HW_QUALITY['qp'][level]}"
+        )
 
     def _update_speed_hint(self) -> None:
         self.speed_hint.setText(tr(SPEED_LEVELS[self.speed_combo.currentIndex()][-1]))
@@ -2651,7 +3520,7 @@ class MainWindow(QMainWindow):
     def _update_codec_hint(self) -> None:
         codec = self.codec_combo.currentData()
         text = f"{tr(CODEC_NOTES[codec])} {tr(FORMAT_NOTES[self.format_combo.currentData()])}"
-        if codec == "av1" and self.encoder_combo.currentData() == "off":
+        if codec == "av1" and self.encoder_combo.currentData() not in ("auto", "nvenc"):
             text = tr("AV1 needs the NVIDIA GPU: set the encoder to Automatic or NVIDIA GPU.")
         self.codec_hint.setText(text)
 
@@ -2750,35 +3619,64 @@ class MainWindow(QMainWindow):
 
     def _on_settings_changed(self) -> None:
         if not self.running:
+            thread = self.estimate_thread
+            if thread is not None and thread.settings.estimated_alike() != self._settings_now().estimated_alike():
+                self._cancel_estimate()  # it no longer says what Start would do
             self.showing_summary = False  # say what Start does now instead
             self._refresh()
 
     def _update_sleep_blocker(self) -> None:
-        self.sleep_blocker.set(self.running and self.chk_awake.isChecked())
+        self.sleep_blocker.set(self.running and not self.paused and self.chk_awake.isChecked())
+
+    def _update_priority(self) -> None:
+        """Put the running file's compressing at the priority chosen, and on Windows the app too, for photos."""
+        low = self.chk_low_priority.isChecked()
+        if sys.platform == "win32":
+            encode_job.set_priority(os.getpid(), low and self.running)
+        if self.thread is not None:
+            self.thread.job.set_low_priority(low)
+
+    def _usable_gpu(self, mode: str, codec: str) -> str | None:
+        """The graphics card the encoder setting gives for a codec: "nvenc", "qsv", "amf", "vaapi", or None for the CPU."""
+        gpus = self.gpus or GpuEncoders()
+        if codec == "av1":
+            return "nvenc" if mode in ("auto", "nvenc") and gpus.nvenc.av1 else None
+        if mode == "auto":
+            return next((gpu for gpu in GPU_MODES if self._gpu_found(gpu)), None)
+        return mode if mode in GPU_MODES and self._gpu_found(mode) else None
+
+    def _gpu_found(self, gpu: str) -> bool:
+        gpus = self.gpus or GpuEncoders()
+        return gpus.nvenc.hevc if gpu == "nvenc" else gpus.find(gpu) is not None
 
     def _update_encoder_hint(self) -> None:
         mode = self.encoder_combo.currentData()
+        gpu = self._usable_gpu(mode, "hevc")
         if mode == "off":
             text = tr("Many times slower than the GPU, for files that are barely smaller.")
-        elif self.nvenc is None:
-            text = tr("Looking for an NVIDIA GPU…")
-        elif not self.nvenc.hevc:
-            text = tr("No NVIDIA GPU found, so the CPU will encode. This is much slower.")
+        elif self.gpus is None:
+            text = tr("Looking for a graphics card…")
+        elif gpu is None:
+            text = tr("No graphics card that can encode was found, so the CPU will encode. This is much slower.")
         else:
-            text = tr("NVIDIA GPU found, so encoding will be fast.")
+            text = tr(GPU_FOUND[gpu])
         self.encoder_hint.setText(text)
         self._update_codec_hint()
 
-    def _on_gpu_checked(self, support: NvencSupport) -> None:
-        self.nvenc = support
-        if not support.hevc:
-            nvenc_item = self.encoder_combo.model().item(1)
-            nvenc_item.setEnabled(False)
-            nvenc_item.setText(tr("NVIDIA GPU (not available here)"))
-            nvenc_item.setToolTip(tr("No NVIDIA graphics card that can encode H.265 was found on this PC."))
-            if self.encoder_combo.currentData() == "nvenc":
+    def _on_gpu_checked(self, gpus: GpuEncoders) -> None:
+        self.gpus = gpus
+        for gpu in GPU_MODES:
+            if self._gpu_found(gpu):
+                continue
+            index = self.encoder_combo.findData(gpu)
+            missing = self.encoder_combo.model().item(index)
+            missing.setEnabled(False)
+            text, tip = GPU_MISSING[gpu]
+            missing.setText(tr(text))
+            missing.setToolTip(tr(tip))
+            if self.encoder_combo.currentData() == gpu:
                 self.encoder_combo.setCurrentIndex(0)
-        if not support.av1:
+        if not gpus.nvenc.av1:
             av1_item = self.codec_combo.model().item(1)
             av1_item.setEnabled(False)
             av1_item.setText(tr("AV1 (needs an RTX 40 GPU)"))
@@ -2801,21 +3699,31 @@ class MainWindow(QMainWindow):
 
     def _current_job_settings(self) -> JobSettings | None:
         """The settings to start a batch with, once they're checked: None if they can't be used as they are."""
-        kinds = KINDS[self._kind_choice()]
-        mode = self.encoder_combo.currentData()
-        codec = self.codec_combo.currentData()
-        if "video" in kinds:
-            if mode != "off" and self.nvenc is None:
-                self._on_gpu_checked(detect_nvenc(self.ffmpeg))  # the start-up check has not reported yet
-            nvenc = self.nvenc or NvencSupport()
-            if mode == "nvenc" and not nvenc.hevc:
-                QMessageBox.warning(self, APP_NAME, tr("No usable NVIDIA GPU was found. Choose Automatic or CPU."))
+        if not self._settings_usable():
+            return None
+        if self.out_custom.isChecked() and not self.out_edit.text().strip():
+            QMessageBox.information(self, APP_NAME, tr("Choose the folder to save the compressed files in."))
+            self._choose_output_dir()
+            if not self.out_edit.text().strip():
                 return None
-            if codec == "av1" and (mode == "off" or not nvenc.av1):
+        return self._settings_now()
+
+    def _settings_usable(self) -> bool:
+        """Whether the encoders the settings need are here; if not, say so. Waits for the start-up checks if need be."""
+        kinds = KINDS[self._kind_choice()]
+        if "video" in kinds:
+            if self.encoder_combo.currentData() != "off" and self.gpus is None:
+                self._on_gpu_checked(detect_gpus(self.ffmpeg))  # the start-up check has not reported yet
+            mode = self.encoder_combo.currentData()  # Automatic now, if the card chosen isn't there
+            codec = self.codec_combo.currentData()
+            if codec == "av1" and self._usable_gpu(mode, codec) is None:
                 QMessageBox.warning(
                     self, APP_NAME, tr("AV1 needs an NVIDIA RTX 40 GPU. Set the encoder to Automatic, or choose H.265.")
                 )
-                return None
+                return False
+            if mode in GPU_MODES and self._usable_gpu(mode, codec) is None:
+                QMessageBox.warning(self, APP_NAME, tr("No usable graphics card of that kind was found. Choose Automatic or CPU."))
+                return False
         if "photo" in kinds and self.photo_format_combo.currentData() == photo_files.LOSSLESS:
             if not self.jpegtran_checked:
                 self._on_jpegtran_checked(working_jpegtran())  # the start-up check has not reported yet
@@ -2825,35 +3733,38 @@ class MainWindow(QMainWindow):
                     APP_NAME,
                     tr("Lossless JPEGs need jpegtran, which this copy of the app doesn't have. Choose JPEG or AVIF."),
                 )
-                return None
-        if self.out_custom.isChecked() and not self.out_edit.text().strip():
-            QMessageBox.information(self, APP_NAME, tr("Choose the folder to save the compressed files in."))
-            self._choose_output_dir()
-            if not self.out_edit.text().strip():
-                return None
-        return self._settings_now()
+                return False
+        return True
 
     def _settings_now(self) -> JobSettings:
         """The settings as the controls show them, unchecked: see _current_job_settings."""
         mode = self.encoder_combo.currentData()
         codec = self.codec_combo.currentData()
-        nvenc = self.nvenc or NvencSupport()
+        nvenc = (self.gpus or GpuEncoders()).nvenc
         replace = self.out_replace.isChecked()
         folder = self.out_edit.text().strip()
         output_dir = Path(folder) if self.out_custom.isChecked() and folder else None
 
-        _, crf, hevc_cq, av1_cq, _ = QUALITY_LEVELS[self.quality_slider.value()]
-        _, cpu_preset, crf_change, nvenc_preset, tune, multipass, _ = SPEED_LEVELS[self.speed_combo.currentIndex()]
+        level, speed = self.quality_slider.value(), self.speed_combo.currentIndex()
+        _, crf, hevc_cq, av1_cq, _ = QUALITY_LEVELS[level]
+        _, cpu_preset, crf_change, nvenc_preset, tune, multipass, _ = SPEED_LEVELS[speed]
         if tune == "uhq" and not nvenc.uhq:
             tune = "hq"  # older GPUs and drivers lack it
         cq = (av1_cq if codec == "av1" else hevc_cq) + (compress_mp4.HQ_TUNE_CQ_OFFSET if tune == "hq" else 0)
         if codec == "av1":
             # Measured: the slower p7 preset and two-pass make AV1 no smaller, only slower.
             nvenc_preset, multipass = "p5", False
-        use_gpu = mode != "off" and nvenc.hevc
+        gpu = self._usable_gpu(mode, codec)
+        hardware = (self.gpus or GpuEncoders()).find(gpu) if gpu not in (None, "nvenc") else None
+        if gpu == "nvenc":
+            encoder = compress_mp4.NVENC_ENCODERS[codec]
+        elif hardware is not None:
+            encoder = hardware.encoder
+        else:
+            encoder = "libx265"
         _, jpeg_quality, avif_quality, _ = PHOTO_QUALITY_LEVELS[self.photo_quality_slider.value()]
         return JobSettings(
-            encoder=compress_mp4.NVENC_ENCODERS[codec] if use_gpu else "libx265",
+            encoder=encoder,
             crf=crf + crf_change,
             cpu_preset=cpu_preset,
             nvenc_cq=cq,
@@ -2871,6 +3782,9 @@ class MainWindow(QMainWindow):
             photo_format=self.photo_format_combo.currentData() or "jpeg",
             jpeg_quality=jpeg_quality,
             avif_quality=avif_quality,
+            hardware=hardware,
+            hw_quality=HW_QUALITY[hardware.quality_kind][level] if hardware else 0,
+            hw_preset=HW_PRESETS[hardware.api][speed] if hardware else "",
         )
 
     # ------------------------------------------------------------ adding and removing
@@ -3162,7 +4076,9 @@ class MainWindow(QMainWindow):
             return
         if not self.table.selectionModel().isRowSelected(index.row(), QModelIndex()):
             self.table.selectRow(index.row())
-        item = self.model.items[index.row()]
+        self._context_menu(self.model.items[index.row()]).exec(self.table.viewport().mapToGlobal(pos))
+
+    def _context_menu(self, item: QueueItem) -> QMenu:
         menu = QMenu(self)
         video = item.kind == "video"
         if item.status is Status.DONE and item.output and item.output.exists():
@@ -3176,6 +4092,11 @@ class MainWindow(QMainWindow):
         if not item.replaced:
             menu.addAction(tr("Play original") if video else tr("Open original"), lambda: open_file(item.path))
             menu.addAction(tr("Show original in folder"), lambda: show_in_explorer(item.path))
+            menu.addSeparator()
+            preview = menu.addAction(tr("Preview with these settings…"), lambda: self._preview(item))
+            preview.setToolTip(tr(PREVIEW_TIP))
+            preview.setEnabled(not self.running)  # it would take the graphics card and processor from the batch
+            menu.setToolTipsVisible(True)
         if item.status in (Status.FAILED, Status.SKIPPED, Status.KEPT):
             menu.addSeparator()
             menu.addAction(tr("Try again"), lambda: self._requeue(item))
@@ -3184,7 +4105,14 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         remove = menu.addAction(tr("Remove from queue"), self._remove_selected)
         remove.setEnabled(item is not self.current)
-        menu.exec(self.table.viewport().mapToGlobal(pos))
+        return menu
+
+    def _preview(self, item: QueueItem) -> None:
+        if self.running or not self._settings_usable():
+            return
+        dialog = PreviewDialog(self.ffmpeg, self.jpegtran, item, self._settings_now(), self.chk_low_priority.isChecked(), self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
 
     def _on_double_click(self, index: QModelIndex) -> None:
         item = self.model.items[index.row()]
@@ -3235,6 +4163,8 @@ class MainWindow(QMainWindow):
             return
         if settings.replace and not self._confirm_replacing(ready, settings.trash):
             return
+        self._cancel_estimate()  # it would slow the batch down, and the batch says how it goes anyway
+        self._hide_tray()
         for item in ready:
             item.reset()
         self.model.refresh_all()
@@ -3246,9 +4176,11 @@ class MainWindow(QMainWindow):
         self.batch_started = time.monotonic()
         self.running = True
         self.stop_requested = False
+        self.paused, self.paused_for = False, 0.0
         self.showing_summary = False
         self.overall.setValue(0)
         self._update_sleep_blocker()
+        self._update_priority()
         self._refresh()
         self._start_next()
 
@@ -3327,6 +4259,10 @@ class MainWindow(QMainWindow):
             if self.stop_requested:
                 self._finish_batch()
                 return
+            if self.paused:  # between files: Resume starts the next one
+                self._update_running_status()
+                self._refresh()
+                return
             item = self._next_waiting()
             if item is None:
                 self._finish_batch()
@@ -3345,23 +4281,7 @@ class MainWindow(QMainWindow):
             self._start_photo(item, placement, settings)
             return
         encoder = "libx265" if item.cpu_only else settings.encoder
-        cmd = compress_mp4.build_ffmpeg_cmd(
-            ffmpeg_bin=self.ffmpeg,
-            input_path=item.path,
-            output_path=placement.partial,
-            overwrite=True,  # an unfinished file can only be left over from an earlier run
-            video_encoder=encoder,
-            cpu_preset=settings.cpu_preset,
-            crf=settings.crf,
-            nvenc_preset=settings.nvenc_preset,
-            nvenc_cq=settings.nvenc_cq,
-            audio_bitrate=AUDIO_BITRATE,
-            keep_surround=settings.keep_surround,
-            container=settings.container,
-            progress=True,
-            nvenc_tune=settings.nvenc_tune,
-            nvenc_multipass=settings.nvenc_multipass,
-        )
+        cmd = video_command(self.ffmpeg, settings, encoder, item.path, placement.partial)
         item.status, item.progress, item.speed, item.error = Status.ENCODING, 0.0, None, ""
         item.encoder = encoder
         item.detail = ""
@@ -3369,7 +4289,7 @@ class MainWindow(QMainWindow):
             item.detail = tr("On {encoder}: the GPU couldn't encode this video", encoder=tr(ENCODER_LABELS[encoder]))
         self.current = item
         self.thread = EncodeThread(
-            EncodeJob(cmd, item.info.duration if item.info else None),
+            EncodeJob(cmd, item.info.duration if item.info else None, self.chk_low_priority.isChecked()),
             self.ffmpeg,
             item.path,
             item.info,
@@ -3386,7 +4306,7 @@ class MainWindow(QMainWindow):
         item.status, item.progress, item.speed, item.error, item.detail = Status.ENCODING, None, None, "", ""
         item.encoder = "png" if item.media == "png" else settings.photo_format
         self.current = item
-        job = PhotoJob(item.path, placement.partial, settings.photo_settings(), self.jpegtran)
+        job = PhotoJob(item.path, placement.partial, settings.photo_settings(), self.jpegtran, self.chk_low_priority.isChecked())
         self.thread = PhotoThread(job, item.path, item.info, placement, settings.min_saving(item.media))
         self.thread.progressed.connect(self._on_progress)
         self.thread.finished.connect(self._on_job_finished)
@@ -3469,7 +4389,7 @@ class MainWindow(QMainWindow):
         elif job.cancelled:
             item.status, item.detail = Status.STOPPED, ""
             remove_quietly(item.writing)
-        elif job.returncode != 0 and item.encoder in compress_mp4.NVENC_ENCODERS.values():
+        elif job.returncode != 0 and item.encoder in compress_mp4.GPU_ENCODERS:
             # Some videos are beyond the GPU encoder (4:2:2 colour, huge frames, ...): redo them on the CPU.
             remove_quietly(item.writing)
             if item.output:
@@ -3483,6 +4403,7 @@ class MainWindow(QMainWindow):
             remove_quietly(item.writing)
         item.writing = None
         item.progress = item.speed = None
+        item.paused = False
         if item.status in FINISHED:
             self.batch_sizes.add_finished(item)
         self.model.refresh(item)
@@ -3512,8 +4433,38 @@ class MainWindow(QMainWindow):
         self.stop_requested = True
         if self.thread is not None:
             self.thread.job.cancel()
+        elif self.paused:  # between files: nothing to wait for
+            self._finish_batch()
+            return
         self.btn_start.setText(tr("Stopping…"))
         self.btn_start.setEnabled(False)
+        self.btn_pause.setEnabled(False)
+
+    def _toggle_pause(self) -> None:
+        """Hold the batch where it is, or go on with it. A photo being compressed is finished first: it takes a moment."""
+        if not self.running or self.stop_requested:
+            return
+        self.paused = not self.paused
+        now = time.monotonic()
+        if self.paused:
+            self.paused_since = now
+        else:
+            self.paused_for += now - self.paused_since
+        self._update_sleep_blocker()
+        if self.thread is not None:
+            self.thread.job.set_paused(self.paused)
+            if self.current is not None:
+                self.current.paused = self.paused and self.current.kind == "video"  # a photo is finished first
+                self.model.refresh(self.current)
+        elif not self.paused:
+            self._start_next()
+            return
+        self._update_running_status()
+        self._refresh()
+
+    def _paused_time(self) -> float:
+        """How long the batch has been paused, all told."""
+        return self.paused_for + (time.monotonic() - self.paused_since if self.paused else 0.0)
 
     def _update_running_status(self) -> None:
         sizes = self.batch_sizes
@@ -3523,26 +4474,44 @@ class MainWindow(QMainWindow):
         partial = current.size * (current.progress or 0.0) if current else 0.0
         fraction = min(1.0, (finished + partial) / total)
         self.overall.setValue(round(fraction * 1000))
-        self.setWindowTitle(f"{percent(fraction)}  ·  {APP_NAME}")
-        if current is None or self.job_settings is None:
+        paused = self.paused and not self.stop_requested
+        if paused:
+            self.setWindowTitle(tr("Paused · {percent}  ·  {app}", percent=percent(fraction), app=APP_NAME))
+        else:
+            self.setWindowTitle(f"{percent(fraction)}  ·  {APP_NAME}")
+        if self.job_settings is None:
+            return
+        if paused and current is None:  # between files
+            self.status_title.setText(
+                tr("Paused, with {done} of {total} done.", done=number(sizes.count), total=number(len(self.batch)))
+            )
+            self.status_detail.setText(tr("Press Resume to go on with the next file."))
+            return
+        if current is None:
             return
 
         position = min(sizes.count + 1, len(self.batch))
+        name, of, files = current.path.name, number(position), number(len(self.batch))
         self.status_title.setText(
-            tr(
-                "Compressing {position} of {total}:  {name}",
-                position=number(position),
-                total=number(len(self.batch)),
-                name=current.path.name,
-            )
+            tr("Paused at {position} of {total}:  {name}", position=of, total=files, name=name)
+            if paused
+            else tr("Compressing {position} of {total}:  {name}", position=of, total=files, name=name)
         )
         if current.kind == "photo":
             parts = [tr("Photo · {format}", format=tr(PHOTO_ENCODER_LABELS.get(current.encoder, current.encoder)))]
         else:
             parts = [tr(ENCODER_LABELS[current.encoder])] if current.encoder in ENCODER_LABELS else []
+        if paused:
+            parts.append(
+                tr("The photo is being finished first.")
+                if current.kind == "photo"
+                else tr("Press Resume to go on from where it is.")
+            )
+            self.status_detail.setText("  ·  ".join(parts))
+            return
         if current.speed:
             parts.append(tr("{speed}× real time", speed=number(current.speed, 1)))
-        elapsed = time.monotonic() - self.batch_started
+        elapsed = time.monotonic() - self.batch_started - self._paused_time()
         encoded = finished - skipped + partial  # skipped files took no time, so leave them out of the rate
         if elapsed > 8 and encoded > 0:
             parts.append(human_eta((total - finished - partial) * elapsed / encoded))
@@ -3550,8 +4519,11 @@ class MainWindow(QMainWindow):
 
     def _finish_batch(self) -> None:
         stopped = self.stop_requested
-        self.running = self.stop_requested = False
+        paused_for = self._paused_time()
+        self.running = self.stop_requested = self.paused = False
+        self.btn_pause.setEnabled(True)
         self._update_sleep_blocker()
+        self._update_priority()
         self.setWindowTitle(APP_NAME)
 
         settings = self.job_settings
@@ -3566,7 +4538,7 @@ class MainWindow(QMainWindow):
         left_alone = compact + extras + unsuitable  # skipped for what they are
         before = sum(i.size for i in done)
         after = sum(i.output_size or 0 for i in done)
-        elapsed = time.monotonic() - self.batch_started
+        elapsed = time.monotonic() - self.batch_started - paused_for
 
         details = []
         if stopped:
@@ -3630,7 +4602,157 @@ class MainWindow(QMainWindow):
             self.overall.setValue(0)
         self.showing_summary = True
         self._refresh()
+        if stopped:
+            return
+        self._notify(title, "  ·  ".join(details))
+        if self.finish_action != "nothing":
+            self._count_down_to(self.finish_action)
+
+    def _notify(self, title: str, text: str) -> None:
+        """Say the queue is finished: the taskbar button flashes, and, unless the window is in front, a notification shows."""
         QApplication.alert(self)
+        if self.isActiveWindow() or not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        if self.tray is None:
+            self.tray = QSystemTrayIcon(app_icon(), self)
+            self.tray.setToolTip(APP_NAME)
+            self.tray.activated.connect(lambda _reason: self._come_forward())
+            self.tray.messageClicked.connect(self._come_forward)
+        self.tray.show()  # a notification needs an icon in the tray, which goes once the window is seen
+        self.tray.showMessage(title, text or APP_NAME, app_icon(), 15000)
+
+    def _come_forward(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self._hide_tray()
+
+    def _hide_tray(self) -> None:
+        if self.tray is not None:
+            self.tray.hide()
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._hide_tray()
+        super().changeEvent(event)
+
+    def _count_down_to(self, action: str) -> None:
+        """Sleep or shut down once the queue is finished, after a minute in which it can be cancelled."""
+        self._choose_finish("nothing")  # once only: a later batch doesn't do it again unless asked
+        dialog = PowerCountdown(action, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.accepted.connect(lambda: self._power_down(action))
+        dialog.open()
+
+    def _power_down(self, action: str) -> None:
+        self._save_settings()  # shutting down may not give the window time to close
+        self.settings.sync()
+
+        def run() -> None:
+            error = power_down(action)
+            if error:
+                self.bridge.power_failed.emit(action, error)
+
+        threading.Thread(target=run, daemon=True).start()  # sleeping only returns once the computer wakes up
+
+    def _on_power_failed(self, action: str, error: str) -> None:
+        message = (
+            tr("The computer couldn't be put to sleep:\n\n{error}", error=error)
+            if action == "sleep"
+            else tr("The computer couldn't be shut down:\n\n{error}", error=error)
+        )
+        QMessageBox.warning(self, APP_NAME, message)
+
+    # ------------------------------------------------------------ estimating
+
+    def _toggle_estimate(self) -> None:
+        if self.estimate_thread is not None:
+            self._cancel_estimate()
+            self._refresh()
+            return
+        if self.running or not self._settings_usable():
+            return
+        settings = self._settings_now()
+        ready = self._ready_items(settings)
+        if not ready:
+            return
+        folder = Path(tempfile.mkdtemp(prefix="premo-estimate-"))
+        files = [EstimateFile.of(item) for item in ready]
+        thread = EstimateThread(self.ffmpeg, self.jpegtran, files, settings, folder, self.chk_low_priority.isChecked())
+        thread.progressed.connect(self._on_estimate_progress)
+        thread.finished.connect(self._on_estimate_finished)  # a method, so it's called on the GUI thread
+        self.estimate_thread = thread
+        self.estimate_threads.append(thread)
+        self.estimate_progress = (0, 0)
+        self.showing_summary = False
+        thread.start()
+        self._refresh()
+
+    def _cancel_estimate(self) -> None:
+        """Stop the estimate running, if one is: it cleans up after itself as it ends."""
+        if self.estimate_thread is not None:
+            self.estimate_thread.cancel()
+            self.estimate_thread = None
+
+    def _on_estimate_progress(self, done: int, total: int) -> None:
+        if self.sender() is self.estimate_thread:
+            self.estimate_progress = (done, total)
+            if not self.running and not self.showing_summary:
+                self._refresh()
+
+    def _on_estimate_finished(self) -> None:
+        thread = self.sender()
+        if not isinstance(thread, EstimateThread) or thread not in self.estimate_threads:
+            return
+        self.estimate_threads.remove(thread)
+        thread.wait()  # it's at its very end
+        remove_folder(thread.folder)
+        thread.deleteLater()
+        if thread is not self.estimate_thread:
+            return  # cancelled
+        self.estimate_thread = None
+        if thread.estimate is not None:
+            self.estimate = (thread.settings.estimated_alike(), thread.estimate)
+        self.showing_summary = False
+        self._refresh()
+
+    def _estimate_text(self, ready: list[QueueItem], settings: JobSettings) -> str:
+        """What the estimate says, or how it's going, for the status bar: "" without one."""
+        if self.estimate_thread is not None:
+            done, total = self.estimate_progress
+            return tr("Estimating: trying the settings on a few of the files, {done} of {total}…", done=done, total=total)
+        result = self._estimate_for(ready, settings)
+        if result is None:
+            return ""
+        before, after, seconds = result
+        took = human_elapsed(max(seconds, 1.0))
+        if before - after >= before * 0.01:
+            return tr(
+                "Estimate: about {size} saved ({percent} smaller), in about {time}.",
+                size=human_size(before - after),
+                percent=percent((before - after) / before),
+                time=took,
+            )
+        return tr("Estimate: hardly any space saved, in about {time}.", time=took)
+
+    def _estimate_for(self, ready: list[QueueItem], settings: JobSettings) -> tuple[int, int, float] | None:
+        """What the estimate says Start would come to with these settings: (bytes before, after, seconds).
+        None without an estimate for them, or one that tried none of the kinds of file Start compresses."""
+        if self.estimate is None or self.estimate[0] != settings.estimated_alike():
+            return None
+        estimate = self.estimate[1]
+        if not any(item.kind in estimate.rates for item in ready):
+            return None
+        return estimate.apply(
+            (
+                item.kind,
+                item.size,
+                item.info.duration if item.info else None,
+                item.kind == "video" and item.info is not None and item.info.codec in settings.skip_codecs,
+            )
+            for item in ready
+        )
 
     # ------------------------------------------------------------ state
 
@@ -3663,6 +4785,19 @@ class MainWindow(QMainWindow):
             else:
                 tip = tr("Everything in the queue is finished.") if count else tr(ADD_FIRST[self._kind_choice()])
             self.btn_start.setToolTip(tip)
+        # Estimate while nothing runs, Pause while a batch does: they take turns in one place.
+        self.btn_estimate.setVisible(not self.running)
+        self.btn_pause.setVisible(self.running)
+        if self.estimate_thread is not None:
+            self.btn_estimate.setText(tr("Cancel"))
+            self.btn_estimate.setToolTip(tr("Stop estimating."))
+            self.btn_estimate.setEnabled(True)
+        else:
+            self.btn_estimate.setText(tr("Estimate"))
+            self.btn_estimate.setToolTip(tr(ESTIMATE_TIP))
+            self.btn_estimate.setEnabled(bool(ready))
+        self.btn_pause.setText(tr("Resume") if self.paused else tr("Pause"))
+        self.btn_pause.setToolTip(tr(RESUME_TIP) if self.paused else tr(PAUSE_TIP))
 
         selected = self._selected_items() if count else []
         self.btn_rescan.setEnabled(not self.running and not self.scans_pending)
@@ -3711,12 +4846,15 @@ class MainWindow(QMainWindow):
         if ready:
             again = [item for item in ready if item.status in FINISHED]
             total = human_size(sum(item.size for item in ready))
+            estimate = self._estimate_text(ready, settings)  # in place of the hint, so the line stays short
             if len(again) == len(ready):
                 return (
                     tr("{files} to compress again, {size} in total.", n=len(again), files=describe(again, "finished"), size=total),
-                    tr("The settings you changed affect them. Press Start when you're ready."),
+                    estimate or tr("The settings you changed affect them. Press Start when you're ready."),
                 )
             title = tr("{files} ready, {size} in total.", n=len(ready), files=describe(ready), size=total)
+            if estimate:
+                return title, estimate
             if again:
                 return title, tr(
                     "{n} of them finished before, and the settings you changed affect them. Press Start when you're ready.",
@@ -3775,6 +4913,13 @@ class MainWindow(QMainWindow):
         self._update_sleep_blocker()
         self._save_settings()
         self.closing.set()
+        self._cancel_estimate()
+        for thread in self.estimate_threads:
+            thread.cancel()
+            thread.wait(15000)
+            remove_folder(thread.folder)
+        self.estimate_threads.clear()
+        self._hide_tray()
         self.scanner.shutdown(wait=False, cancel_futures=True)
         self.pool.shutdown(wait=False, cancel_futures=True)
         if self.restart_command:

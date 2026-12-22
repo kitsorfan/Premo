@@ -29,8 +29,10 @@ Free and open source, for Windows and Linux. Formerly Video Space Saver.
 - **Or keep your originals.** By default, each copy is saved next to its original as `name_smaller.mp4` or `name_smaller.jpg`, or in a folder you choose, with the subfolders mirrored.
 - **Keeps the recording date and place.** Videos keep the date they were recorded and, from phones, where and on which camera. Photos keep their EXIF details and colour profile.
 - **Runs for days if it has to.** It keeps the computer awake until it's done, and an interrupted run never leaves a half-written video behind. It skips videos that are already H.265 or AV1, so running the same folder again only does the new videos.
+- **Stays out of your way.** It compresses at low priority, so the programs you use stay quick. **Pause** holds it whenever you want the computer to yourself, and **Resume** goes on from where it was. When the queue is finished, it can put the computer to sleep or shut it down.
+- **Know before you start.** **Estimate** tries your settings on a few of the files, and tells you how much space **Start** would save and how long it would take. Right-click a file and choose **Preview** to see part of it compressed, over the original, with a line to drag between the two.
 - **Run it again.** After a batch, change a setting and press **Start** again: only the videos your change affects are compressed again. **Rescan** picks up videos added to your folders since.
-- **Fast on NVIDIA graphics cards.** Encodes with NVENC when there is a GeForce or RTX card, and with the CPU (x265) otherwise. If the card can't handle a video, that video is redone on the CPU.
+- **Fast on graphics cards.** Encodes on NVIDIA cards (NVENC), Intel graphics (Quick Sync) and AMD cards (AMF on Windows, VA-API on Linux), and with the CPU (x265) when there's no card that can. If the card can't handle a video, that video is redone on the CPU.
 - **H.265 or AV1, MP4 or MKV.** AV1 files are another 15–20% smaller, on an RTX 40-series card or newer.
 - **Reads almost anything:** `.mp4`, `.m4v`, `.mov`, `.avi`, `.mkv`, `.webm`, `.wmv`, `.flv`, `.mpg`, `.mpeg` and `.ts`; camcorders' `.mts`, `.m2ts`, `.mod` and `.tod`, MiniDV tapes' `.dv` and DVD camcorders' `.vob`; and older phones' `.3gp`. Interlaced video from camcorders and tapes is deinterlaced, so it plays smoothly on phones and TVs. Photos: `.jpg`, `.jpeg` and `.png`.
 - **Light or dark, like your system.** It follows your system's setting, and switches when you change it. Or pick **Light** or **Dark** under **Theme**, at the bottom of the window.
@@ -107,6 +109,10 @@ This also installs the `compress-video` command-line tool.
 
 Double-click a file in the queue to open it, or to find its compressed copy once it's done. Right-click for more. The app remembers your settings.
 
+Not sure about a setting? Press **Estimate**, next to **Start**: the app compresses a few seconds of some of the videos, and some of the photos, then says how much space **Start** would save and about how long it would take. Or right-click a file and choose **Preview with these settings**: the app compresses 10 seconds of the video, or the whole photo, and shows it over the original. Drag the line across to compare the two, at actual size if you like. Neither saves anything.
+
+While the queue runs, **Pause** holds it where it is, and **Resume** goes on from there. **Let other programs go first**, on by default, keeps the computer quick for whatever else you're doing; untick it to compress a little faster on a busy computer. Under **When finished**, choose **Sleep** or **Shut down** for the computer to do that once the queue is done. It waits a minute first, in which you can cancel, and it's for that time only: the next time, it's back to **Do nothing**.
+
 When the queue is done, you can change a setting and press **Start** again. The app compresses again only the files your change affects: untick **Skip videos already in H.265 or AV1** and the ones it skipped get compressed, or choose **Replace the originals** after making copies, and the originals are replaced. To make copies again at another quality, tick **Replace outputs that already exist** too.
 
 **Rescan** looks in the folders you added again, as if you'd cleared the queue and added them anew: new videos and photos join it, files no longer there leave it, and the rest wait to be compressed again. Files that replaced their originals stay done, and the app never adds the compressed files it made itself.
@@ -129,7 +135,7 @@ Each video is compressed next to its original as `name.compressing.mp4`, then ch
 
 The originals go to the Recycle Bin (the Trash, on Linux), so you can get one back until you empty it. To free the space right away instead, untick **Move the originals to the Recycle Bin**, and they're deleted for good.
 
-A big library can take days. Leave **Keep the computer awake** ticked, and the computer won't go to sleep until the queue is finished; the screen can still turn off. If the run is interrupted anyway, add the same folder again: videos that are already done are in H.265, so they're skipped, and photos that are already done wouldn't shrink enough to be replaced again. Other files are never touched, and neither are photos when **Compress** is set to **Only videos**.
+A big library can take days. Leave **Keep the computer awake** ticked, and the computer won't go to sleep until the queue is finished; the screen can still turn off. You can keep using it meanwhile, or press **Pause** when you need it all; to leave it overnight, choose **When finished: Sleep**. If the run is interrupted anyway, add the same folder again: videos that are already done are in H.265, so they're skipped, and photos that are already done wouldn't shrink enough to be replaced again. Other files are never touched, and neither are photos when **Compress** is set to **Only videos**.
 
 > [!TIP]
 > Try a small folder first, and check a few videos and photos, before you start on the whole library.
@@ -144,6 +150,7 @@ A big library can take days. Leave **Keep the computer awake** ticked, and the c
 | High | Footage you want to edit or archive. |
 | Near lossless | The largest files. Hard to tell apart even up close. |
 
+- **Encoder:** **Automatic** uses the graphics card when there's one that can encode, NVIDIA's first, and the CPU otherwise. Graphics cards are many times faster than the CPU. Intel graphics and AMD cards make bigger files than an NVIDIA card at the same quality: about a fifth bigger, on the Intel graphics we measured.
 - **Speed:** **Fast** finishes sooner, but its files come out 20–30% bigger. **Thorough** makes files a few percent smaller still, but takes longer.
 - **Codec:** **H.265** plays on almost any recent phone, TV or computer. **AV1** is 15–20% smaller, but older devices can't play it, and encoding it needs an NVIDIA RTX 40-series card or newer.
 - **Format:** **MP4** plays almost everywhere. **MKV** keeps every audio and subtitle track untouched.
@@ -183,15 +190,19 @@ python compress_mp4.py input_folder -o output_folder --recursive
 
 # NVIDIA GPU if there is one, AV1 codec
 python compress_mp4.py input.mp4 --gpu auto --codec av1
+
+# Intel graphics, on Windows
+python compress_mp4.py input.mp4 --gpu qsv
 ```
 
 | Option | What it does |
 | --- | --- |
-| `--gpu {off,auto,nvenc}` | `auto` uses the NVIDIA GPU when available. Default `off` (CPU). |
+| `--gpu {off,auto,nvenc,qsv,amf,vaapi}` | `auto` uses the first graphics card that works, NVIDIA's first. `qsv` (Intel) and `amf` (AMD) are for Windows, `vaapi` (Intel or AMD) for Linux. Default `off` (CPU). |
 | `--codec {hevc,av1}` | AV1 is smaller but needs an RTX 40-series GPU. Default `hevc`. |
 | `--container {mkv,mp4}` | Default `mkv`. |
 | `--crf N` | CPU quality: lower is better and bigger. Default 25, sensible range 22–28. |
-| `--nvenc-cq N` | GPU quality: lower is better and bigger. Default 30 (HEVC) or 37 (AV1). |
+| `--nvenc-cq N` | NVIDIA quality: lower is better and bigger. Default 30 (HEVC) or 37 (AV1). |
+| `--hw-quality N` | Intel and AMD quality: lower is better and bigger. Default 21 on Intel (ICQ), 29 on AMD (QP). |
 | `--recursive` | Include subfolders when the input is a folder. |
 | `--overwrite` | Replace output files that already exist. |
 
@@ -217,7 +228,7 @@ You can pass videos, photos or folders as arguments to queue them at start-up. O
 .venv/bin/python -m pytest
 ```
 
-The tests encode generated clips and photos with the command-line tool and with the app, in a folder tree of its own, including replacing the originals. They also check each way that replacing a file can go wrong, and the update checks and in-app updates against a stand-in for GitHub, including downloads that are damaged or wrongly signed.
+The tests encode generated clips and photos with the command-line tool and with the app, in a folder tree of its own, including replacing the originals, pausing, the estimate and the preview. Encoding on Intel or AMD graphics is tested where there's such a card. They also check each way that replacing a file can go wrong, and the update checks and in-app updates against a stand-in for GitHub, including downloads that are damaged or wrongly signed.
 
 ### Build the packages
 
@@ -246,7 +257,8 @@ The workflow signs the checksums with the Ed25519 private key in the repository'
 | --- | --- |
 | `video_compressor_app.py` | The desktop app (PySide6). |
 | `compress_mp4.py` | The command-line tool, and the encoding settings the app uses. |
-| `encode_job.py` | Probing files, detecting the GPU and running FFmpeg with progress, for the app. |
+| `encode_job.py` | Probing files, finding the graphics cards that encode, and running FFmpeg with progress, at low priority and paused if need be, for the app. |
+| `samples.py` | Trying the settings before compressing: the preview's matching frames, and the estimate from a few files. |
 | `update_check.py` | Asking GitHub, at start-up and once a day, whether there's a newer version. |
 | `update_install.py` | Downloading a newer version, checking it, and installing it from inside the app. |
 | `update_signing.py` | The key that release checksums are signed with, and checking their signature. |
