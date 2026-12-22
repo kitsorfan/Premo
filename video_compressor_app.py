@@ -121,7 +121,7 @@ from update_install import Install, UpdateDownload
 from video_files import COMPACT_CODECS, Outcome, Verdict, trash_name
 
 APP_NAME = "Premo"  # called Video Space Saver up to 1.8.0
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 APP_ID = "kitsorfan.Premo"  # Windows taskbar grouping
 DESKTOP_ID = "premo"  # Linux .desktop file name, which ties the window to its menu entry and icon
 # Still under the old name, so that settings carry over from Video Space Saver.
