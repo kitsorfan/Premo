@@ -41,6 +41,13 @@ TRANSLATIONS = {
         "et coûte un peu de qualité. Vous pouvez ainsi repasser le même dossier plus tard,\n"
         "et seules les nouvelles vidéos seront compressées."
     ),
+    "Premo remembers the files it has compressed, and the ones it couldn't make much smaller.\n"
+    "So you can run the same folder again later, and only the new and changed files get compressed.\n"
+    "Originals are compressed again if you change the settings they were compressed with.": (
+        "Premo se souvient des fichiers qu'il a compressés, et de ceux qu'il n'a pas pu réduire assez.\n"
+        "Vous pouvez ainsi repasser le même dossier plus tard : seuls les fichiers nouveaux ou modifiés seront compressés.\n"
+        "Les originaux sont compressés de nouveau si vous changez les réglages avec lesquels ils l'ont été."
+    ),
     "Stops the computer from going to sleep until the queue is finished,\n"
     "so a big batch can run overnight, or for days. The screen can still turn off.": (
         "Empêche l'ordinateur de se mettre en veille jusqu'à la fin de la file,\n"
@@ -190,6 +197,21 @@ TRANSLATIONS = {
         "Cette vidéo est déjà compressée en {codec}. Décochez « Ignorer les vidéos déjà en H.265 ou AV1 » "
         "pour la compresser quand même."
     ),
+    "Done before": "Déjà traité",
+    "Saved too little before": "Gain trop faible la dernière fois",
+    "Premo made this file on {date}. Compressing it again would save little, and could cost quality.": (
+        "Premo a créé ce fichier le {date}. Le compresser de nouveau ferait gagner peu, et pourrait coûter en qualité."
+    ),
+    "Premo compressed this file with these settings on {date}, and saved the copy as {path}.": (
+        "Premo a compressé ce fichier avec ces réglages le {date}, et a enregistré la copie sous {path}."
+    ),
+    "Premo compressed this file with these settings on {date}, but it saved too little, so the original was kept.": (
+        "Premo a compressé ce fichier avec ces réglages le {date}, mais le gain était trop faible, et l'original a été conservé."
+    ),
+    "To compress it anyway, right-click it and choose “Try again”, or untick “Skip files done before”.": (
+        "Pour le compresser quand même, faites un clic droit dessus et choisissez « Réessayer », "
+        "ou décochez « Ignorer les fichiers déjà traités »."
+    ),
     "Compressing videos and photos": "Compression de vidéos et de photos",
     # ---- the About window
     "{app} is under the [MIT License]({url}).": "{app} est distribué sous [licence MIT]({url}).",
@@ -304,6 +326,7 @@ TRANSLATIONS = {
     "Leave photos out of the queue, and alone.": "Laisse les photos hors de la file, sans y toucher.",
     "Only photos": "Photos seules",
     "Leave videos out of the queue, and alone.": "Laisse les vidéos hors de la file, sans y toucher.",
+    "Skip files done before": "Ignorer les fichiers déjà traités",
     "Which files in what you add get compressed: videos, photos, or both.": (
         "Quels fichiers ajoutés sont compressés : les vidéos, les photos, ou les deux."
     ),
@@ -630,6 +653,10 @@ TRANSLATIONS = {
     "Nothing replaced: compressing wouldn't have saved enough space.": (
         "Rien n'a été remplacé : la compression n'aurait pas fait gagner assez d'espace."
     ),
+    "Nothing to do: every file was done before.": "Rien à faire : tous les fichiers ont déjà été traités.",
+    "Untick “Skip files done before” to compress them anyway.": (
+        "Décochez « Ignorer les fichiers déjà traités » pour les compresser quand même."
+    ),
     "Nothing to do: every video is already in H.265 or AV1.": "Rien à faire : toutes les vidéos sont déjà en H.265 ou AV1.",
     "Untick “Skip videos already in H.265 or AV1” to compress them anyway.": (
         "Décochez « Ignorer les vidéos déjà en H.265 ou AV1 » pour les compresser quand même."
@@ -647,6 +674,10 @@ TRANSLATIONS = {
     "{n} kept, as compressing saved too little": (
         "{n} fichier gardé tel quel, la compression gagnait trop peu",
         "{n} fichiers gardés tels quels, la compression gagnait trop peu",
+    ),
+    "{n} skipped, as done before": (
+        "{n} fichier ignoré, car déjà traité",
+        "{n} fichiers ignorés, car déjà traités",
     ),
     "{n} skipped, as already in H.265 or AV1": (
         "{n} vidéo ignorée, car déjà en H.265 ou AV1",

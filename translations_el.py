@@ -40,6 +40,13 @@ TRANSLATIONS = {
         "και χάνει λίγη ποιότητα. Έτσι μπορείτε επίσης να ξαναπεράσετε τον ίδιο φάκελο αργότερα,\n"
         "και να συμπιεστούν μόνο τα νέα βίντεο."
     ),
+    "Premo remembers the files it has compressed, and the ones it couldn't make much smaller.\n"
+    "So you can run the same folder again later, and only the new and changed files get compressed.\n"
+    "Originals are compressed again if you change the settings they were compressed with.": (
+        "Το Premo θυμάται τα αρχεία που έχει συμπιέσει, και όσα δεν μπόρεσε να μικρύνει αρκετά.\n"
+        "Έτσι μπορείτε να ξαναπεράσετε τον ίδιο φάκελο αργότερα, και να συμπιεστούν μόνο τα νέα αρχεία και όσα άλλαξαν.\n"
+        "Τα πρωτότυπα συμπιέζονται ξανά αν αλλάξετε τις ρυθμίσεις με τις οποίες συμπιέστηκαν."
+    ),
     "Stops the computer from going to sleep until the queue is finished,\n"
     "so a big batch can run overnight, or for days. The screen can still turn off.": (
         "Ο υπολογιστής δεν μπαίνει σε αναστολή μέχρι να τελειώσει η ουρά,\n"
@@ -188,6 +195,21 @@ TRANSLATIONS = {
         "Αυτό το βίντεο είναι ήδη συμπιεσμένο με {codec}. Αποεπιλέξτε το «Παράλειψη βίντεο ήδη σε H.265 ή AV1» "
         "για να συμπιεστεί παρ' όλα αυτά."
     ),
+    "Done before": "Έχει ήδη γίνει",
+    "Saved too little before": "Κέρδισε πολύ λίγο την άλλη φορά",
+    "Premo made this file on {date}. Compressing it again would save little, and could cost quality.": (
+        "Το Premo έφτιαξε αυτό το αρχείο στις {date}. Μια νέα συμπίεση θα κέρδιζε λίγο, και ίσως έχανε ποιότητα."
+    ),
+    "Premo compressed this file with these settings on {date}, and saved the copy as {path}.": (
+        "Το Premo συμπίεσε αυτό το αρχείο με αυτές τις ρυθμίσεις στις {date}, και αποθήκευσε το αντίγραφο ως {path}."
+    ),
+    "Premo compressed this file with these settings on {date}, but it saved too little, so the original was kept.": (
+        "Το Premo συμπίεσε αυτό το αρχείο με αυτές τις ρυθμίσεις στις {date}, αλλά κέρδισε πολύ λίγο, οπότε κρατήθηκε το πρωτότυπο."
+    ),
+    "To compress it anyway, right-click it and choose “Try again”, or untick “Skip files done before”.": (
+        "Για να συμπιεστεί παρ' όλα αυτά, κάντε δεξί κλικ πάνω του και επιλέξτε «Δοκιμή ξανά», "
+        "ή αποεπιλέξτε το «Παράλειψη όσων έχουν ήδη γίνει»."
+    ),
     "Compressing videos and photos": "Συμπίεση βίντεο και φωτογραφιών",
     # ---- the About window
     "{app} is under the [MIT License]({url}).": "Το {app} διατίθεται με την [άδεια MIT]({url}).",
@@ -301,6 +323,7 @@ TRANSLATIONS = {
     "Leave photos out of the queue, and alone.": "Οι φωτογραφίες μένουν έξω από την ουρά, και ανέγγιχτες.",
     "Only photos": "Μόνο φωτογραφίες",
     "Leave videos out of the queue, and alone.": "Τα βίντεο μένουν έξω από την ουρά, και ανέγγιχτα.",
+    "Skip files done before": "Παράλειψη όσων έχουν ήδη γίνει",
     "Which files in what you add get compressed: videos, photos, or both.": (
         "Ποια αρχεία από όσα προσθέτετε συμπιέζονται: βίντεο, φωτογραφίες ή και τα δύο."
     ),
@@ -629,6 +652,10 @@ TRANSLATIONS = {
     "Nothing replaced: compressing wouldn't have saved enough space.": (
         "Δεν αντικαταστάθηκε τίποτα: η συμπίεση δεν θα εξοικονομούσε αρκετό χώρο."
     ),
+    "Nothing to do: every file was done before.": "Τίποτα να γίνει: όλα τα αρχεία έχουν ήδη γίνει.",
+    "Untick “Skip files done before” to compress them anyway.": (
+        "Αποεπιλέξτε το «Παράλειψη όσων έχουν ήδη γίνει» για να συμπιεστούν παρ' όλα αυτά."
+    ),
     "Nothing to do: every video is already in H.265 or AV1.": "Τίποτα να γίνει: όλα τα βίντεο είναι ήδη σε H.265 ή AV1.",
     "Untick “Skip videos already in H.265 or AV1” to compress them anyway.": (
         "Αποεπιλέξτε το «Παράλειψη βίντεο ήδη σε H.265 ή AV1» για να συμπιεστούν παρ' όλα αυτά."
@@ -648,6 +675,10 @@ TRANSLATIONS = {
     "{n} kept, as compressing saved too little": (
         "{n} αρχείο έμεινε ως είχε, καθώς η συμπίεση κέρδιζε πολύ λίγο",
         "{n} αρχεία έμειναν ως είχαν, καθώς η συμπίεση κέρδιζε πολύ λίγο",
+    ),
+    "{n} skipped, as done before": (
+        "{n} αρχείο παραλείφθηκε, καθώς έχει ήδη γίνει",
+        "{n} αρχεία παραλείφθηκαν, καθώς έχουν ήδη γίνει",
     ),
     "{n} skipped, as already in H.265 or AV1": (
         "{n} αρχείο παραλείφθηκε, καθώς είναι ήδη σε H.265 ή AV1",

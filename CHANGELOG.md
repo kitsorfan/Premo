@@ -2,6 +2,12 @@
 
 All notable changes to Premo, called Video Space Saver up to 1.8.0. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Skip files done before.** Premo now remembers the files it has done, even after you close it, so you can add the same folder again and only the new and changed files are compressed. It leaves alone the files it made itself, originals it copied with the same settings, even if the copy has been moved since, and originals it kept because those settings saved too little: until now, those were compressed all over again each time, only to be thrown away. Originals are compressed again once you change their settings. To compress a file anyway, right-click it and choose **Try again**, or untick **Skip files done before**. The list stays on your computer, and starts with the files you compress from this version on.
+
 ## [2.2.0] - 2026-12-22
 
 ### Added

@@ -28,7 +28,7 @@ Free and open source, for Windows and Linux. Formerly Video Space Saver.
 - **Shrink a whole library in place.** Add the folder that holds years of camera and phone videos and photos, and choose **Replace the originals**. Each file, in every subfolder, is swapped for its smaller version. See [Shrink a whole folder in place](#shrink-a-whole-folder-in-place).
 - **Or keep your originals.** By default, each copy is saved next to its original as `name_smaller.mp4` or `name_smaller.jpg`, or in a folder you choose, with the subfolders mirrored.
 - **Keeps the recording date and place.** Videos keep the date they were recorded and, from phones, where and on which camera. Photos keep their EXIF details and colour profile.
-- **Runs for days if it has to.** It keeps the computer awake until it's done, and an interrupted run never leaves a half-written video behind. It skips videos that are already H.265 or AV1, so running the same folder again only does the new videos.
+- **Runs for days if it has to.** It keeps the computer awake until it's done, and an interrupted run never leaves a half-written video behind. It skips videos that are already H.265 or AV1, and remembers the files it has done, even after you close it, so running the same folder again only does the new and changed ones.
 - **Stays out of your way.** It compresses at low priority, so the programs you use stay quick. **Pause** holds it whenever you want the computer to yourself, and **Resume** goes on from where it was. When the queue is finished, it can put the computer to sleep or shut it down.
 - **Know before you start.** **Estimate** tries your settings on a few of the files, and tells you how much space **Start** would save and how long it would take. Right-click a file and choose **Preview** to see part of it compressed, over the original, with a line to drag between the two.
 - **Run it again.** After a batch, change a setting and press **Start** again: only the videos your change affects are compressed again. **Rescan** picks up videos added to your folders since.
@@ -115,7 +115,15 @@ While the queue runs, **Pause** holds it where it is, and **Resume** goes on fro
 
 When the queue is done, you can change a setting and press **Start** again. The app compresses again only the files your change affects: untick **Skip videos already in H.265 or AV1** and the ones it skipped get compressed, or choose **Replace the originals** after making copies, and the originals are replaced. To make copies again at another quality, tick **Replace outputs that already exist** too.
 
-**Rescan** looks in the folders you added again, as if you'd cleared the queue and added them anew: new videos and photos join it, files no longer there leave it, and the rest wait to be compressed again. Files that replaced their originals stay done, and the app never adds the compressed files it made itself.
+**Rescan** looks in the folders you added again, as if you'd cleared the queue and added them anew: new videos and photos join it, files no longer there leave it, and the rest wait to be compressed again. Files that replaced their originals stay done, and it doesn't add the compressed files made since the app opened.
+
+**Skip files done before**, on by default, keeps the app from doing the same work twice, even weeks later. It leaves alone:
+
+- the files it made itself, as copies or in place of their originals;
+- originals it made a copy of with the same settings, even if you have moved the copy since;
+- originals it kept because the same settings saved too little.
+
+Originals are compressed again once you change the settings they were compressed with, and a file that you edit, move or rename counts as a new one. To compress one file anyway, right-click it and choose **Try again**; for all of them, untick the box. The list stays on your computer, in `%LOCALAPPDATA%\kitsorfan\Premo\history.sqlite3` on Windows and `~/.local/share/kitsorfan/Premo/history.sqlite3` on Linux. To forget everything, close the app and delete that file.
 
 Press **F1**, or click **About Premo** at the bottom right, for the version and license, to check for updates, and to report a bug.
 
@@ -135,7 +143,7 @@ Each video is compressed next to its original as `name.compressing.mp4`, then ch
 
 The originals go to the Recycle Bin (the Trash, on Linux), so you can get one back until you empty it. To free the space right away instead, untick **Move the originals to the Recycle Bin**, and they're deleted for good.
 
-A big library can take days. Leave **Keep the computer awake** ticked, and the computer won't go to sleep until the queue is finished; the screen can still turn off. You can keep using it meanwhile, or press **Pause** when you need it all; to leave it overnight, choose **When finished: Sleep**. If the run is interrupted anyway, add the same folder again: videos that are already done are in H.265, so they're skipped, and photos that are already done wouldn't shrink enough to be replaced again. Other files are never touched, and neither are photos when **Compress** is set to **Only videos**.
+A big library can take days. Leave **Keep the computer awake** ticked, and the computer won't go to sleep until the queue is finished; the screen can still turn off. You can keep using it meanwhile, or press **Pause** when you need it all; to leave it overnight, choose **When finished: Sleep**. If the run is interrupted anyway, add the same folder again: the files that are already done are skipped, and so are those that wouldn't shrink enough. Other files are never touched, and neither are photos when **Compress** is set to **Only videos**.
 
 > [!TIP]
 > Try a small folder first, and check a few videos and photos, before you start on the whole library.
@@ -169,7 +177,7 @@ PNGs, such as screenshots, are always made smaller without changing a pixel, and
 
 Photos keep their details: the date, place and camera (EXIF), XMP, and the colour profile. JPEGs keep all of these exactly as they were. AVIFs keep them too, and turn the picture the way the camera recorded it.
 
-A compressed photo has to be at least 5% smaller (2% for lossless), or the original stays as it is. So photos the app has already compressed are left alone the next time. The app also leaves alone:
+A compressed photo has to be at least 5% smaller (2% for lossless), or the original stays as it is. Photos the app has already compressed are left alone the next time: see **Skip files done before**, under [How to use it](#how-to-use-it). The app also leaves alone:
 
 - **Photos that hold more than a picture**, such as motion photos with a short video, HDR photos with a gain map, or portrait photos with a depth map. Compressing them would lose that part.
 - **CMYK photos**, made for printing, when the format is AVIF, which can't keep their colours. Choose JPEG for those.
@@ -263,6 +271,7 @@ The workflow signs the checksums with the Ed25519 private key in the repository'
 | `update_install.py` | Downloading a newer version, checking it, and installing it from inside the app. |
 | `update_signing.py` | The key that release checksums are signed with, and checking their signature. |
 | `photo_files.py` | Compressing photos: JPEG, AVIF, lossless JPEG with jpegtran, and lossless PNG. |
+| `file_history.py` | Remembering the files done before, so they aren't done again. |
 | `video_files.py` | Finding the videos and photos in folder trees, and putting compressed files in place, or in place of their originals. |
 | `translations.py` | The app in the language chosen: its words, plurals and numbers. The Greek and French are in `translations_el.py` and `translations_fr.py`, keyed by the English. |
 | `build.py` | Fetches jpegtran, builds the app with PyInstaller, then the Windows installer or the Linux packages. |

@@ -49,6 +49,7 @@ compress-video = "compress_mp4:main"
 py-modules = [
     "compress_mp4",
     "encode_job",
+    "file_history",
     "photo_files",
     "samples",
     "translations",

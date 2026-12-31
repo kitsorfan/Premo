@@ -35,6 +35,7 @@ from urllib.parse import urlencode
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QDateTime,
     QEvent,
     QFile,
     QLibraryInfo,
@@ -44,6 +45,7 @@ from PySide6.QtCore import (
     QPointF,
     QRectF,
     QSettings,
+    QStandardPaths,
     Qt,
     QTemporaryDir,
     QThread,
@@ -114,6 +116,7 @@ import encode_job
 import samples
 from compress_mp4 import HardwareEncoder
 from encode_job import NO_WINDOW, EncodeJob, GpuEncoders, MediaInfo, Progress, detect_gpus, probe
+from file_history import Fate, History, Record
 from photo_files import PhotoJob, PhotoSettings
 from translations import LANGUAGES, N_, ntr, number, percent, tr
 from update_check import Updates
@@ -289,6 +292,11 @@ SKIP_COMPACT_TIP = N_(
     "Videos in H.265 or AV1 are compressed well already: compressing them again saves little\n"
     "and costs some quality. This also means you can run the same folder again later,\n"
     "and only the new videos get compressed."
+)
+SKIP_DONE_TIP = N_(
+    "Premo remembers the files it has compressed, and the ones it couldn't make much smaller.\n"
+    "So you can run the same folder again later, and only the new and changed files get compressed.\n"
+    "Originals are compressed again if you change the settings they were compressed with."
 )
 KEEP_AWAKE_TIP = N_(
     "Stops the computer from going to sleep until the queue is finished,\n"
@@ -538,6 +546,7 @@ class Skip(Enum):
     COMPACT = "compact"  # a video already in H.265 or AV1
     EXTRAS = "extras"  # a photo that holds more than the picture: see photo_files.unsuitable
     UNSUITABLE = "unsuitable"  # a photo the chosen format can't hold
+    BEFORE = "before"  # done before, maybe when the app was last open: see JobSettings.repeats
 
 
 @dataclass(frozen=True)
@@ -567,6 +576,8 @@ class QueueItem:
     skip: Skip | None = None
     encoder: str = ""  # the encoder of the current or last run
     cpu_only: bool = False  # set after the GPU encoder failed on this video
+    past: Record | None = None  # what was done with it before, once it's probed
+    anyway: bool = False  # Try again was chosen: compress it even if it was done before
     ran_with: JobSettings | None = None  # the settings of its last run
     detail: str = ""
     note: str = ""  # more about the result, for its tooltip
@@ -593,6 +604,12 @@ class QueueItem:
         self.output = self.output_size = self.writing = self.skip = None
         self.replaced = False
 
+    def left_alone(self, settings: JobSettings) -> bool:
+        """Whether Start would skip this file, by what is known of it so far: for its codec, or as it was done before."""
+        if self.kind == "video" and self.info is not None and self.info.codec in settings.skip_codecs:
+            return True
+        return self.past is not None and not self.anyway and settings.repeats(self.past, self.media)
+
     def worth_redoing(self, now: JobSettings) -> bool:
         """Whether this finished video would turn out differently with the settings now than in its last run.
 
@@ -610,6 +627,8 @@ class QueueItem:
             return self.info is None or self.info.codec not in now.skip_codecs
         if self.status is Status.SKIPPED and self.skip is Skip.EXTRAS:
             return False  # no setting changes what it holds
+        if self.status is Status.SKIPPED and self.skip is Skip.BEFORE:
+            return self.past is None or not now.repeats(self.past, self.media)
         if self.status is Status.SKIPPED and self.skip is Skip.UNSUITABLE:
             return looks_different
         if self.status is Status.SKIPPED:  # its compressed copy, or a file with its name, was there already
@@ -635,6 +654,7 @@ class JobSettings:
     replace: bool = False  # put each compressed file in place of its original
     trash: bool = True  # when replacing: move originals to the Recycle Bin, rather than delete them
     skip_codecs: frozenset[str] = frozenset()  # leave videos in these codecs alone
+    skip_done: bool = False  # leave files alone that were done before: see repeats
     kinds: frozenset[str] = frozenset({"video", "photo"})  # what to compress: see KIND_CHOICES
     photo_format: str = "jpeg"  # what JPEGs become: "jpeg", "avif" or "lossless"
     jpeg_quality: int = 85
@@ -682,9 +702,26 @@ class JobSettings:
         """What decides where the compressed version of a "video", "jpeg" or "png" goes."""
         return (self.replace, self.extension(media), self.output_dir)
 
+    def recipe(self, media: str) -> str:
+        """The look and destination of a "video", "jpeg" or "png", as text to remember them by."""
+        return repr((self.look(media), self.destination(media)))
+
+    def repeats(self, past: Record, media: str) -> bool:
+        """Whether to leave a file alone for what was done with it before.
+
+        A file the app made always is, as compressing it again costs quality. An original is when these
+        settings would do the same to it again, unless its copy is to be made again and replaced.
+        """
+        if not self.skip_done:
+            return False
+        if past.fate is Fate.MADE:
+            return True
+        return past.recipe == self.recipe(media) and not (past.fate is Fate.COPIED and self.overwrite)
+
     def estimated_alike(self) -> tuple:
         """What decides how much an estimate says Start saves, and how long it takes: see samples."""
-        return (self.kinds, self.look("video"), self.look("jpeg"), self.look("png"), self.replace, self.skip_codecs)
+        looks = (self.look("video"), self.look("jpeg"), self.look("png"))
+        return (self.kinds, looks, self.replace, self.skip_codecs, self.skip_done)
 
 
 def video_command(
@@ -1550,7 +1587,7 @@ class ElideRightDelegate(QStyledItemDelegate):
 class Bridge(QObject):
     """Carries results from worker threads back to the GUI thread."""
 
-    probed = Signal(object, object)  # QueueItem, MediaInfo
+    probed = Signal(object, object, object)  # QueueItem, MediaInfo, and its Record or None
     gpu_checked = Signal(object)  # GpuEncoders
     jpegtran_checked = Signal(object)  # its path, or None when there's no working jpegtran
     found = Signal(object)  # list of (path, folder added, size)
@@ -1578,6 +1615,51 @@ class Placement:
     trash: bool = True
 
 
+class Memory:
+    """What was done with one file before, to skip it for, and where to note what becomes of it now."""
+
+    def __init__(self, history: History, item: QueueItem, settings: JobSettings) -> None:
+        self.past: Record | None = item.past
+        self._history = history
+        self._settings = settings
+        self._source, self._media, self._anyway = item.path, item.media, item.anyway
+
+    def skip_reason(self) -> SkipReason | None:
+        """Why to leave the file alone, if it was done before: looked up again, as it may have changed since it was added."""
+        past = self.past = self._history.find(self._source)
+        if past is None or self._anyway or not self._settings.repeats(past, self._media):
+            return None
+        date = QLocale().toString(QDateTime.fromSecsSinceEpoch(int(past.finished)).date(), QLocale.FormatType.ShortFormat)
+        detail = tr("Done before")
+        if past.fate is Fate.MADE:
+            what = tr("Premo made this file on {date}. Compressing it again would save little, and could cost quality.", date=date)
+        elif past.fate is Fate.COPIED:
+            what = tr(
+                "Premo compressed this file with these settings on {date}, and saved the copy as {path}.",
+                date=date,
+                path=past.copy,
+            )
+        else:
+            detail = tr("Saved too little before")
+            what = tr(
+                "Premo compressed this file with these settings on {date}, but it saved too little, so the original was kept.",
+                date=date,
+            )
+        how = tr("To compress it anyway, right-click it and choose “Try again”, or untick “Skip files done before”.")
+        return SkipReason(Skip.BEFORE, detail, f"{what}\n\n{how}")
+
+    def note(self, outcome: Outcome) -> None:
+        """Remember what became of the file. One that failed is worth trying again, so that isn't noted."""
+        recipe = self._settings.recipe(self._media)
+        if outcome.verdict is Verdict.SAVED and outcome.path is not None:
+            self._history.remember(outcome.path, Fate.MADE)
+            if not self._settings.replace:
+                self._history.remember(self._source, Fate.COPIED, recipe, outcome.path)
+        elif outcome.verdict is Verdict.KEPT:
+            self._history.remember(self._source, Fate.KEPT, recipe)
+        self.past = self._history.find(self._source)
+
+
 class EncodeThread(QThread):
     """Probes a video if need be, encodes it, then checks the result and puts it in place.
 
@@ -1588,11 +1670,19 @@ class EncodeThread(QThread):
     progressed = Signal(object)  # Progress
 
     def __init__(
-        self, job: EncodeJob, ffmpeg: str, source: Path, info: MediaInfo | None, placement: Placement, skip_codecs: frozenset[str]
+        self,
+        job: EncodeJob,
+        ffmpeg: str,
+        source: Path,
+        info: MediaInfo | None,
+        placement: Placement,
+        skip_codecs: frozenset[str],
+        memory: Memory,
     ) -> None:
         super().__init__()
         self.job = job
         self.info = info
+        self.memory = memory
         self.skip: SkipReason | None = None
         self.outcome: Outcome | None = None
         self._ffmpeg = ffmpeg
@@ -1615,11 +1705,15 @@ class EncodeThread(QThread):
                 ),
             )
             return
+        self.skip = self.memory.skip_reason()
+        if self.skip is not None:
+            return
         if self.job.duration is None:
             self.job.duration = self.info.duration
         self.job.run(self.progressed.emit)
         if self.job.returncode == 0 and not self.job.cancelled:
             self.outcome = self._put_in_place()
+            self.memory.note(self.outcome)
 
     def _put_in_place(self) -> Outcome:
         place = self._placement
@@ -1644,10 +1738,13 @@ class PhotoThread(QThread):
 
     progressed = Signal(object)  # Progress
 
-    def __init__(self, job: PhotoJob, source: Path, info: MediaInfo | None, placement: Placement, min_saving: float) -> None:
+    def __init__(
+        self, job: PhotoJob, source: Path, info: MediaInfo | None, placement: Placement, min_saving: float, memory: Memory
+    ) -> None:
         super().__init__()
         self.job = job
         self.info = info
+        self.memory = memory
         self.skip: SkipReason | None = None
         self.outcome: Outcome | None = None
         self._source = source
@@ -1657,6 +1754,9 @@ class PhotoThread(QThread):
     def run(self) -> None:
         if self.info is None:
             self.info = photo_files.probe_photo(self._source)
+        self.skip = self.memory.skip_reason()
+        if self.skip is not None:
+            return
         unsuitable = photo_files.unsuitable(self._source, self.job.settings.format)
         if unsuitable is not None:
             self.skip = SkipReason(Skip.EXTRAS if unsuitable.extras else Skip.UNSUITABLE, unsuitable.detail, unsuitable.note)
@@ -1664,6 +1764,7 @@ class PhotoThread(QThread):
         self.job.run(self.progressed.emit)
         if self.job.returncode == 0 and not self.job.cancelled:
             self.outcome = self._put_in_place()
+            self.memory.note(self.outcome)
 
     def _put_in_place(self) -> Outcome:
         place = self._placement
@@ -2782,9 +2883,10 @@ class BatchSizes:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, ffmpeg: str, initial_paths: list[Path]) -> None:
+    def __init__(self, ffmpeg: str, initial_paths: list[Path], history: History | None = None) -> None:
         super().__init__()
         self.ffmpeg = ffmpeg
+        self.history = history or History()  # without one, files are only remembered until the window closes
         self.settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
         self.model = QueueModel(self)
         self.bridge = Bridge(self)
@@ -3021,6 +3123,10 @@ class MainWindow(QMainWindow):
         self.kinds_combo.setToolTip(tr("Which files in what you add get compressed: videos, photos, or both."))
         self.kinds_combo.currentIndexChanged.connect(self._update_kinds)
         layout.addWidget(self.kinds_combo)
+        layout.addSpacing(4)
+        self.chk_skip_done = QCheckBox(tr("Skip files done before"))
+        self.chk_skip_done.setToolTip(tr(SKIP_DONE_TIP))
+        layout.addWidget(self.chk_skip_done)
 
         # ---- videos
         self.video_section, videos = section(tr("Videos"))
@@ -3462,6 +3568,7 @@ class MainWindow(QMainWindow):
         (self.out_replace if replace else self.out_custom if use_custom else self.out_same).setChecked(True)
         self.chk_trash.setChecked(s.value("trash_originals", True, type=bool))
         self.chk_overwrite.setChecked(s.value("overwrite", False, type=bool))
+        self.chk_skip_done.setChecked(s.value("skip_done", True, type=bool))
         self.chk_skip_compact.setChecked(s.value("skip_compact", True, type=bool))
         self.chk_surround.setChecked(s.value("keep_surround", False, type=bool))
         self.chk_awake.setChecked(self.chk_awake.isEnabled() and s.value("keep_awake", True, type=bool))
@@ -3496,6 +3603,7 @@ class MainWindow(QMainWindow):
         s.setValue("replace_originals", self.out_replace.isChecked())
         s.setValue("trash_originals", self.chk_trash.isChecked())
         s.setValue("overwrite", self.chk_overwrite.isChecked())
+        s.setValue("skip_done", self.chk_skip_done.isChecked())
         s.setValue("skip_compact", self.chk_skip_compact.isChecked())
         s.setValue("keep_surround", self.chk_surround.isChecked())
         if self.chk_awake.isEnabled():
@@ -3612,6 +3720,7 @@ class MainWindow(QMainWindow):
             self.out_replace,
             self.chk_trash,
             self.chk_overwrite,
+            self.chk_skip_done,
             self.chk_skip_compact,
             self.chk_surround,
         ):
@@ -3778,6 +3887,7 @@ class MainWindow(QMainWindow):
             replace=replace,
             trash=self.chk_trash.isChecked(),
             skip_codecs=frozenset(COMPACT_CODECS) if self.chk_skip_compact.isChecked() else frozenset(),
+            skip_done=self.chk_skip_done.isChecked(),
             kinds=KINDS[self._kind_choice()],
             photo_format=self.photo_format_combo.currentData() or "jpeg",
             jpeg_quality=jpeg_quality,
@@ -3847,6 +3957,7 @@ class MainWindow(QMainWindow):
                     gone.append(item)
                     continue
             item.reset()
+            item.anyway = False
         wanted = {path_key(item.base_dir) for item in self.model.all_items}
         folders = [folder for key, folder in self.added_folders.items() if key in wanted]
         self._remove_items(gone)
@@ -3970,10 +4081,10 @@ class MainWindow(QMainWindow):
     def _probe_item(self, item: QueueItem) -> None:
         if not self.closing.is_set():
             info = probe(self.ffmpeg, item.path) if item.kind == "video" else photo_files.probe_photo(item.path)
-            self.bridge.probed.emit(item, info)
+            self.bridge.probed.emit(item, info, self.history.find(item.path))
 
-    def _on_probed(self, item: QueueItem, info: MediaInfo) -> None:
-        item.info = info
+    def _on_probed(self, item: QueueItem, info: MediaInfo, past: Record | None) -> None:
+        item.info, item.past = info, past
         self.model.refresh(item)
 
     def _choose_files(self) -> None:
@@ -4038,6 +4149,7 @@ class MainWindow(QMainWindow):
 
     def _requeue(self, item: QueueItem) -> None:
         item.reset()
+        item.anyway = True
         if self.running:
             if item not in self.batch:
                 self.batch.append(item)
@@ -4295,6 +4407,7 @@ class MainWindow(QMainWindow):
             item.info,
             placement,
             settings.skip_codecs,
+            Memory(self.history, item, settings),
         )
         self.thread.progressed.connect(self._on_progress)
         self.thread.finished.connect(self._on_job_finished)
@@ -4307,7 +4420,8 @@ class MainWindow(QMainWindow):
         item.encoder = "png" if item.media == "png" else settings.photo_format
         self.current = item
         job = PhotoJob(item.path, placement.partial, settings.photo_settings(), self.jpegtran, self.chk_low_priority.isChecked())
-        self.thread = PhotoThread(job, item.path, item.info, placement, settings.min_saving(item.media))
+        memory = Memory(self.history, item, settings)
+        self.thread = PhotoThread(job, item.path, item.info, placement, settings.min_saving(item.media), memory)
         self.thread.progressed.connect(self._on_progress)
         self.thread.finished.connect(self._on_job_finished)
         self.thread.start()
@@ -4375,6 +4489,7 @@ class MainWindow(QMainWindow):
         thread.deleteLater()
         if thread.info is not None:
             item.info = thread.info
+        item.past = thread.memory.past
 
         # Once there is an outcome, video_files has dealt with the files: never touch them here.
         if thread.skip is not None:
@@ -4405,6 +4520,7 @@ class MainWindow(QMainWindow):
         item.progress = item.speed = None
         item.paused = False
         if item.status in FINISHED:
+            item.anyway = False
             self.batch_sizes.add_finished(item)
         self.model.refresh(item)
         self._start_next()
@@ -4535,7 +4651,8 @@ class MainWindow(QMainWindow):
         compact = [i for i in self.batch if i.status is Status.SKIPPED and i.skip is Skip.COMPACT]
         extras = [i for i in self.batch if i.status is Status.SKIPPED and i.skip is Skip.EXTRAS]
         unsuitable = [i for i in self.batch if i.status is Status.SKIPPED and i.skip is Skip.UNSUITABLE]
-        left_alone = compact + extras + unsuitable  # skipped for what they are
+        earlier = [i for i in self.batch if i.status is Status.SKIPPED and i.skip is Skip.BEFORE]
+        left_alone = compact + extras + unsuitable + earlier  # skipped for what they are, or were done before
         before = sum(i.size for i in done)
         after = sum(i.output_size or 0 for i in done)
         elapsed = time.monotonic() - self.batch_started - paused_for
@@ -4571,10 +4688,13 @@ class MainWindow(QMainWindow):
             title = tr("Compression failed.")
         elif kept and not (exists or left_alone):
             title = tr("Nothing replaced: compressing wouldn't have saved enough space.")
-        elif compact and not (exists or kept or extras or unsuitable):
+        elif earlier and len(earlier) == len(left_alone) and not (exists or kept):
+            title = tr("Nothing to do: every file was done before.")
+            details.append(tr("Untick “Skip files done before” to compress them anyway."))
+        elif compact and not (exists or kept or extras or unsuitable or earlier):
             title = tr("Nothing to do: every video is already in H.265 or AV1.")
             details.append(tr("Untick “Skip videos already in H.265 or AV1” to compress them anyway."))
-        elif extras and not (exists or kept or compact or unsuitable):
+        elif extras and not (exists or kept or compact or unsuitable or earlier):
             title = tr("Nothing to do: every photo holds more than the picture, which compressing would lose.")
         elif exists and not (left_alone or kept):
             title = tr("Nothing to do: every output already exists.")
@@ -4582,11 +4702,13 @@ class MainWindow(QMainWindow):
                 details.append(tr("Tick “Replace outputs that already exist” to redo them."))
         else:
             title = tr("Nothing to do.")
-        others = bool(done or failed or kept or exists)
+        others = bool(done or failed or kept or exists or earlier)
         if failed and not stopped:
             details.append(ntr("{n} failed (hover over it to see why)", "{n} failed (hover over them to see why)", len(failed)))
         if kept and (done or failed or exists or left_alone):
             details.append(tr("{n} kept, as compressing saved too little", n=len(kept)))
+        if earlier and (done or failed or kept or exists or len(left_alone) > len(earlier)):
+            details.append(tr("{n} skipped, as done before", n=len(earlier)))
         if compact and (others or extras or unsuitable):
             details.append(tr("{n} skipped, as already in H.265 or AV1", n=len(compact)))
         if extras and (others or compact or unsuitable):
@@ -4678,7 +4800,7 @@ class MainWindow(QMainWindow):
         if not ready:
             return
         folder = Path(tempfile.mkdtemp(prefix="premo-estimate-"))
-        files = [EstimateFile.of(item) for item in ready]
+        files = [EstimateFile.of(item) for item in ready if not item.left_alone(settings)]
         thread = EstimateThread(self.ffmpeg, self.jpegtran, files, settings, folder, self.chk_low_priority.isChecked())
         thread.progressed.connect(self._on_estimate_progress)
         thread.finished.connect(self._on_estimate_finished)  # a method, so it's called on the GUI thread
@@ -4742,14 +4864,15 @@ class MainWindow(QMainWindow):
         if self.estimate is None or self.estimate[0] != settings.estimated_alike():
             return None
         estimate = self.estimate[1]
-        if not any(item.kind in estimate.rates for item in ready):
+        tried = [item for item in ready if not item.left_alone(settings)]
+        if tried and not any(item.kind in estimate.rates for item in tried):
             return None
         return estimate.apply(
             (
                 item.kind,
                 item.size,
                 item.info.duration if item.info else None,
-                item.kind == "video" and item.info is not None and item.info.codec in settings.skip_codecs,
+                item.left_alone(settings),
             )
             for item in ready
         )
@@ -4922,6 +5045,7 @@ class MainWindow(QMainWindow):
         self._hide_tray()
         self.scanner.shutdown(wait=False, cancel_futures=True)
         self.pool.shutdown(wait=False, cancel_futures=True)
+        self.history.close()
         if self.restart_command:
             self.settings.sync()  # before the next version reads them
             try:
@@ -4991,6 +5115,12 @@ def _show_unexpected_error(exc_type, exc, tb) -> None:
     box.exec()
 
 
+def history_path() -> Path:
+    """Where the files done before are remembered, between one time the app is open and the next."""
+    folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+    return Path(folder) / "history.sqlite3"
+
+
 def main() -> int:
     if sys.platform == "win32":
         try:  # own taskbar button and icon, even when started from python.exe
@@ -5020,7 +5150,8 @@ def main() -> int:
     if "--self-test" in sys.argv[1:]:
         return self_test(ffmpeg)
 
-    window = MainWindow(ffmpeg, [Path(arg) for arg in sys.argv[1:] if not arg.startswith("-")])
+    paths = [Path(arg) for arg in sys.argv[1:] if not arg.startswith("-")]
+    window = MainWindow(ffmpeg, paths, History(history_path()))
     window.show()
     window.updates.start()
     return app.exec()
